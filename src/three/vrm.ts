@@ -6,42 +6,40 @@ import { BUST_FACTOR, HEIGHT_FACTOR, bodyShapeOf } from '../data/catalog';
 import { isDark, shade } from '../utils/color';
 
 /* ------------------------------------------------------------------
-   Настоящая 3D-модель (VRM 0.x, «Alicia Solid», DWANGO Co., Ltd.).
-   GLB-файл с сеткой, 53 костями humanoid, spring bones, блендшейпами
-   лица и MToon-материалами (сел-шейдинг + чёрный контур).
-   Никаких процедурных «фигурок»: грузится готовый ассет из public/.
+   Настоящая VRoid-модель (VRM 0.x, «HairSample_Female», лицензия CC0).
+   Готовый GLB-ассет: 3 сетки / 124 примитива, 54 кости humanoid,
+   15 выражений лица, spring bones и MToon-материалы с чёрным контуром.
+   Материалы разделены на HAIR / CLOTH (tops, bottoms, shoes) / SKIN /
+   EYE / FACE — поэтому гардероб красит именно модель, а не «фигурки».
 ------------------------------------------------------------------- */
 
 export const MODEL_SCALE = 2.15;
+
+type GroupKey = 'body' | 'face' | 'hair' | 'eye' | 'top' | 'bottom' | 'shoes' | 'cloth' | 'other';
+const GROUP_KEYS: GroupKey[] = ['body', 'face', 'hair', 'eye', 'top', 'bottom', 'shoes', 'cloth', 'other'];
 
 interface MatLike extends THREE.Material {
   map?: THREE.Texture | null;
   color?: THREE.Color;
   outlineColorFactor?: THREE.Color;
   outlineWidthFactor?: number;
+  outlineWidthMode?: string;
+  outlineLightingMixFactor?: number;
   isOutline?: boolean;
 }
 
 interface UVPaint {
-  skin: Float32Array;
-  top: Float32Array;
-  bottom: Float32Array;
   bra: Float32Array;
   panty: Float32Array;
+  skirt: Float32Array;
   pixels: Uint8ClampedArray | null;
   w: number;
   h: number;
 }
 
 interface ModelCache {
-  vrm: VRM;
-  bodyMat: MatLike[];
-  wearMat: MatLike[];
-  eyeMat: MatLike[];
-  hairMat: MatLike[];
-  faceMat: MatLike[];
-  otherMat: MatLike[];
-  wearMeshes: THREE.Object3D[];
+  groups: Record<GroupKey, MatLike[]>;
+  meshes: Partial<Record<GroupKey, THREE.Object3D[]>>;
   paint: UVPaint | null;
   accessories: THREE.Group;
   originalMaps: Map<MatLike, THREE.Texture | null>;
@@ -50,20 +48,16 @@ interface ModelCache {
 let loadPromise: Promise<VRM> | null = null;
 const caches = new WeakMap<VRM, ModelCache>();
 const textureCache = new Map<string, THREE.CanvasTexture>();
-const MAX_TEXTURES = 40;
+const MAX_TEXTURES = 48;
 
 const PRESET_V0: Record<string, string> = {
   a: 'aa', i: 'ih', u: 'ou', e: 'ee', o: 'oh', blink: 'blink', joy: 'happy',
   angry: 'angry', sorrow: 'sad', fun: 'relaxed', lookup: 'lookUp', lookdown: 'lookDown',
   lookleft: 'lookLeft', lookright: 'lookRight', blink_l: 'blinkLeft', blink_r: 'blinkRight',
-  neutral: 'neutral',
+  neutral: 'neutral', surprised: 'surprised',
 };
 
-/**
- * VRM0-ассет собран «baked»-мешами: у узла несколько примитивов, а морфы
- * лежат только в первом. Штатный загрузчик three-vrm требует морфы во всех
- * примитивах и отбрасывает бинды мимики — восстанавливаем их вручную.
- */
+/** VRM0 «baked»-меши: морфы только в части примитивов, штатный плагин их теряет. */
 export function repairExpressions(vrm: VRM, gltf: { parser?: { json?: any } }): void {
   const em = vrm.expressionManager;
   const json = gltf.parser?.json;
@@ -71,20 +65,20 @@ export function repairExpressions(vrm: VRM, gltf: { parser?: { json?: any } }): 
   if (!em || !groups || !json?.nodes) return;
   const all: THREE.Mesh[] = [];
   vrm.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) all.push(m); });
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   for (const g of groups) {
     const name = PRESET_V0[String(g.presetName || '').toLowerCase()] || g.name;
     const expr = em.getExpression(name);
     if (!expr) continue;
     for (const bind of g.binds || []) {
       const idx = bind.index as number;
-      const nodeNames = json.nodes.filter((n: any) => n.mesh === bind.mesh).map((n: any) => n.name as string);
+      const marks = json.nodes.filter((n: any) => n.mesh === bind.mesh).map((n: any) => norm(String(n.name || '')).slice(0, 5));
       const prims = all.filter((m) =>
-        nodeNames.some((n: string) => m.name === `${n}baked` || m.name.startsWith(`${n}baked_`)) &&
+        marks.some((p: string) => p && norm(m.name).startsWith(p)) &&
         Array.isArray(m.morphTargetInfluences) && idx < m.morphTargetInfluences.length);
       if (!prims.length) continue;
-      const dup = (expr as unknown as { binds: { index: number; primitives: THREE.Mesh[] }[] }).binds
-        ?.some((b) => b.index === idx && b.primitives.length === prims.length && b.primitives[0] === prims[0]);
-      if (dup) continue;
+      const binds = (expr as unknown as { binds: { index: number; primitives: THREE.Mesh[] }[] }).binds;
+      if (binds?.some((b) => b.index === idx && b.primitives[0] === prims[0])) continue;
       expr.addBind(new VRMExpressionMorphTargetBind({ primitives: prims, index: idx, weight: (bind.weight ?? 100) / 100 }));
     }
   }
@@ -95,8 +89,7 @@ export function loadVRM(): Promise<VRM> {
   loadPromise = new Promise<VRM>((resolve, reject) => {
     const loader = new GLTFLoader();
     loader.register((parser) => new VRMLoaderPlugin(parser));
-    const url = 'models/girl.vrm';
-    loader.load(url, (gltf) => {
+    loader.load('models/girl.vrm', (gltf) => {
       const vrm = gltf.userData.vrm as VRM | undefined;
       if (!vrm) { reject(new Error('VRM не найден в файле модели')); return; }
       repairExpressions(vrm, gltf);
@@ -125,7 +118,7 @@ const lumOf = (r: number, g: number, b: number) => (0.299 * r + 0.587 * g + 0.11
 
 function finishTexture(c: HTMLCanvasElement, original?: THREE.Texture | null): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
-  t.flipY = false;                       // glTF/VRM: UV с началом в верхнем левом углу
+  t.flipY = false;
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = original?.wrapS ?? THREE.ClampToEdgeWrapping;
   t.wrapT = original?.wrapT ?? THREE.ClampToEdgeWrapping;
@@ -162,7 +155,7 @@ function sourceCanvas(tex?: THREE.Texture | null): { c: HTMLCanvasElement; ctx: 
   return { c, ctx, w, h };
 }
 
-/** Перекраска текстуры с сохранением запечённого света/бликов. */
+/** Перекраска текстуры с сохранением запечённого света и бликов. */
 function recolor(tex: THREE.Texture | null | undefined, hex: string, tag: string, highlights = false): THREE.CanvasTexture | null {
   if (!tex) return null;
   const key = `rc|${tex.uuid}|${hex}|${tag}|${highlights}`;
@@ -170,8 +163,7 @@ function recolor(tex: THREE.Texture | null | undefined, hex: string, tag: string
     const base = sourceCanvas(tex);
     if (!base) return null;
     const { c, ctx, w, h } = base;
-    const data = ctx.getImageData(0, 0, w, h);
-    const d = data.data;
+    const data = ctx.getImageData(0, 0, w, h), d = data.data;
     let sum = 0;
     for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 8) sum += lumOf(d[i], d[i + 1], d[i + 2]);
     const mean = Math.max(0.12, sum / (d.length / 4));
@@ -192,46 +184,60 @@ function recolor(tex: THREE.Texture | null | undefined, hex: string, tag: string
   });
 }
 
+/** Узор поверх уже перекрашенной текстуры. */
+function pattern(ctx: CanvasRenderingContext2D, p: PatternId, w: number, h: number, color: string) {
+  if (p === 'none') return;
+  const [r, g, b] = rgb(shade(color, isDark(color) ? 0.4 : -0.35));
+  ctx.fillStyle = `rgba(${r},${g},${b},0.55)`;
+  if (p === 'stripes' || p === 'plaid') {
+    for (let y = 0; y < h; y += 34) ctx.fillRect(0, y, w, 7);
+    if (p === 'plaid') for (let x = 0; x < w; x += 34) ctx.fillRect(x, 0, 7, h);
+  } else if (p === 'lace') {
+    for (let y = 16; y < h; y += 44) for (let x = 16; x < w; x += 44) {
+      ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.strokeStyle = `rgba(${r},${g},${b},0.5)`; ctx.lineWidth = 3; ctx.stroke();
+    }
+  } else {
+    const step = p === 'stars' ? 60 : 48;
+    for (let y = 20; y < h; y += step) for (let x = 20; x < w; x += step) {
+      ctx.beginPath(); ctx.arc(x + (y % 40), y, p === 'hearts' ? 8 : 6, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
 /* ------------------------------------------------ сбор UV-точек модели */
 
 function collectPaint(vrm: VRM, bodyMat: MatLike[]): UVPaint | null {
-  const skin: number[] = [], top: number[] = [], bottom: number[] = [], bra: number[] = [], panty: number[] = [];
+  const bra: number[] = [], panty: number[] = [], skirt: number[] = [];
   let srcTex: THREE.Texture | null = null;
   vrm.scene.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh || !m.geometry) return;
     const mats = Array.isArray(m.material) ? m.material : [m.material];
-    if (!mats.some((x) => bodyMat.includes(x as MatLike))) return;
+    const own = mats.find((x) => bodyMat.includes(x as MatLike)) as MatLike | undefined;
+    if (!own) return;
     const geo = m.geometry as THREE.BufferGeometry;
     const pos = geo.getAttribute('position'), uv = geo.getAttribute('uv');
     if (!pos || !uv) return;
-    srcTex = (mats.find((x) => bodyMat.includes(x as MatLike)) as MatLike)?.map || null;
-    const step = Math.max(1, Math.floor(pos.count / 4000));
-    const src: number[] = [];
+    srcTex = own.map || srcTex;
+    const step = Math.max(1, Math.floor(pos.count / 3500));
     for (let i = 0; i < pos.count; i += step) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
       const u = uv.getX(i), v = uv.getY(i);
-      src.push(u, v); skin.push(u, v);
-      if (y > 1.02 && y < 1.32) top.push(u, v);
-      if (y < 0.98 && y > 0.1) bottom.push(u, v);
-      if (y > 1.03 && y < 1.2 && Math.abs(x) < 0.2 && z < 0.02) bra.push(u, v);
-      if (y > 0.8 && y < 0.98 && Math.abs(x) < 0.22) panty.push(u, v);
+      if (y > 1.18 && y < 1.4 && Math.abs(x) < 0.22 && z < 0.03) bra.push(u, v);
+      if (y > 0.88 && y < 1.06 && Math.abs(x) < 0.24) panty.push(u, v);
+      if (y > 0.95 && y < 1.14 && Math.abs(x) < 0.34) skirt.push(u, v);
     }
-    void src;
   });
   const base = sourceCanvas(srcTex);
-  const w = base?.w || 1024, h = base?.h || 1024;
-  const pixels = base ? base.ctx.getImageData(0, 0, w, h).data : null;
   return {
-    skin: new Float32Array(skin), top: new Float32Array(top), bottom: new Float32Array(bottom),
-    bra: new Float32Array(bra), panty: new Float32Array(panty), pixels, w, h,
+    bra: new Float32Array(bra), panty: new Float32Array(panty), skirt: new Float32Array(skirt),
+    pixels: base ? base.ctx.getImageData(0, 0, base.w, base.h).data : null,
+    w: base?.w || 1024, h: base?.h || 1024,
   };
 }
 
-function paintRegion(
-  ctx: CanvasRenderingContext2D, paint: UVPaint, points: Float32Array,
-  color: string, pattern: PatternId, radius = 14, alpha = 1,
-) {
+function paintRegion(ctx: CanvasRenderingContext2D, paint: UVPaint, points: Float32Array,
+  color: string, pat: PatternId, radius = 13, alpha = 1) {
   const [r, g, b] = rgb(color);
   const light = rgb(shade(color, isDark(color) ? 0.35 : -0.3));
   for (let i = 0; i < points.length; i += 2) {
@@ -244,135 +250,102 @@ function paintRegion(
       l = clamp(lumOf(paint.pixels[k], paint.pixels[k + 1], paint.pixels[k + 2]) * 255);
     }
     const f = Math.max(0.45, Math.min(1.45, l / 190));
+    const px = u * paint.w, py = v * paint.h;
     ctx.fillStyle = `rgba(${clamp(r * f)},${clamp(g * f)},${clamp(b * f)},${alpha})`;
-    ctx.beginPath();
-    ctx.arc(u * paint.w, v * paint.h, radius, 0, Math.PI * 2);
-    ctx.fill();
-    if (pattern !== 'none' && i % 14 === 0) {
-      ctx.fillStyle = `rgba(${light[0]},${light[1]},${light[2]},0.75)`;
-      if (pattern === 'dots' || pattern === 'hearts' || pattern === 'stars' || pattern === 'lace') {
-        ctx.beginPath(); ctx.arc(u * paint.w + 3, v * paint.h + 3, 2.6, 0, Math.PI * 2); ctx.fill();
-      } else {
-        ctx.fillRect(u * paint.w - 6, v * paint.h, 12, 2);
-      }
+    ctx.beginPath(); ctx.arc(px, py, radius, 0, Math.PI * 2); ctx.fill();
+    if (pat !== 'none' && i % 16 === 0) {
+      ctx.fillStyle = `rgba(${light[0]},${light[1]},${light[2]},0.7)`;
+      if (pat === 'stripes' || pat === 'plaid') ctx.fillRect(px - 7, py, 14, 2);
+      else { ctx.beginPath(); ctx.arc(px + 3, py + 3, 2.5, 0, Math.PI * 2); ctx.fill(); }
     }
   }
 }
 
-/** Текстура тела: тон кожи, цвет одежды и НАСТОЯЩЕЕ сменное бельё на сетке модели. */
+/** Тело модели: тон кожи + запечённые трусики перекрашиваются, бра и юбка рисуются в UV. */
 function bodyTexture(paint: UVPaint, look: Look, tex: THREE.Texture | null | undefined): THREE.CanvasTexture | null {
   const peek = look.top === 'none' && look.bottom === 'none' && look.dress === 'none';
-  const key = `body|${tex?.uuid}|${look.skin}|${look.top}|${look.topColor}|${look.topPattern}` +
-    `|${look.bottom}|${look.bottomColor}|${look.bra}|${look.braColor}|${look.braPattern}` +
-    `|${look.panty}|${look.pantyColor}|${look.pantyPattern}|${peek}`;
+  const key = `body|${tex?.uuid}|${look.skin}|${look.braColor}|${look.braPattern}|${look.pantyColor}` +
+    `|${look.pantyPattern}|${look.bottom}|${look.bottomColor}|${look.bottomPattern}|${peek}`;
   return cacheTexture(key, () => {
     const base = sourceCanvas(tex);
     if (!base) return null;
     const { c, ctx, w, h } = base;
-    // мягкий тон кожи поверх оригинальной запечённой текстуры
     const data = ctx.getImageData(0, 0, w, h), d = data.data;
     const [sr, sg, sb] = rgb(look.skin);
+    const [pr, pg, pb] = rgb(look.pantyColor);
     for (let i = 0; i < d.length; i += 4) {
-      if (d[i] > 150 && d[i] > d[i + 2] * 1.02 && d[i + 1] > 120) {
-        const l = lumOf(d[i], d[i + 1], d[i + 2]);
-        const f = Math.max(0.5, Math.min(1.4, l / 0.85));
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const l = lumOf(r, g, b);
+      // запечённые светло-голубые трусики VRoid → выбранный цвет белья
+      if (b > r * 1.04 && b > 150 && g > r * 0.98) {
+        const f = Math.max(0.55, Math.min(1.35, l / 0.85));
+        d[i] = clamp(pr * f); d[i + 1] = clamp(pg * f); d[i + 2] = clamp(pb * f);
+      } else if (r > 150 && r > b * 1.05 && g > 100) {
+        const f = Math.max(0.6, Math.min(1.32, l / 0.85));
         d[i] = clamp(sr * f); d[i + 1] = clamp(sg * f); d[i + 2] = clamp(sb * f);
       }
     }
     ctx.putImageData(data, 0, 0);
-    // слои одежды рисуются в UV-пространстве реальной сетки
-    if (look.top !== 'none' && !peek) paintRegion(ctx, paint, paint.top, look.topColor, look.topPattern, 15);
-    if (look.bottom !== 'none' && !peek) paintRegion(ctx, paint, paint.bottom, look.bottomColor, 'none', 15);
-    // бельё всегда на персонаже; видно, когда верхняя одежда снята
-    paintRegion(ctx, paint, paint.bra, look.braColor, look.braPattern, 14, peek ? 1 : 0.94);
-    paintRegion(ctx, paint, paint.panty, look.pantyColor, look.pantyPattern, 15, peek ? 1 : 0.94);
-    if (peek) {
-      // снятая одежда открывает кожу там, где были тканевые участки
-      ctx.globalCompositeOperation = 'source-atop';
-      ctx.fillStyle = 'rgba(255,240,230,0.06)';
-      ctx.fillRect(0, 0, w, h);
-      ctx.globalCompositeOperation = 'source-over';
-    }
+    if (look.bottom !== 'none' && !peek) paintRegion(ctx, paint, paint.skirt, look.bottomColor, look.bottomPattern, 15, 0.96);
+    paintRegion(ctx, paint, paint.panty, look.pantyColor, look.pantyPattern, 13, 1);
+    paintRegion(ctx, paint, paint.bra, look.braColor, look.braPattern, 13, 1);
     return finishTexture(c, tex);
   });
 }
 
 /* ------------------------------------------------------------- аксессуары */
 
-function toon(color: string) {
-  const m = new THREE.MeshToonMaterial({ color: new THREE.Color(color), side: THREE.DoubleSide });
-  return m;
-}
+function toon(color: string) { return new THREE.MeshToonMaterial({ color: new THREE.Color(color), side: THREE.DoubleSide }); }
 
-function buildAccessories(vrm: VRM, look: Look): THREE.Group {
+function buildAccessories(look: Look): THREE.Group {
   const g = new THREE.Group();
   g.name = 'accessories';
-  // координаты в пространстве модели VRM0 (лицо смотрит в -Z)
-  const headY = 1.42, faceZ = -0.095, eyeY = 1.392;
-  if (look.headAcc === 'cat' || look.headAcc === 'bunny') {
-    const bunny = look.headAcc === 'bunny';
+  // координаты в пространстве VRoid-модели (лицо смотрит в -Z, рост 1.67)
+  const headY = 1.52, faceZ = -0.115, eyeY = 1.485;
+  if (look.headAcc === 'bunny') {
+    const bunny = true;
     for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(
-        new THREE.ConeGeometry(bunny ? 0.036 : 0.055, bunny ? 0.24 : 0.13, 12),
-        toon(look.headAccColor),
-      );
-      ear.position.set(s * (bunny ? 0.07 : 0.1), headY + (bunny ? 0.22 : 0.13), faceZ + 0.03);
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(bunny ? 0.035 : 0.055, bunny ? 0.22 : 0.13, 12), toon(look.headAccColor));
+      ear.position.set(s * (bunny ? 0.075 : 0.11), headY + (bunny ? 0.2 : 0.14), faceZ + 0.04);
       ear.rotation.z = -s * (bunny ? 0.14 : 0.28);
-      ear.scale.z = 0.45;
-      g.add(ear);
-      const inner = new THREE.Mesh(
-        new THREE.ConeGeometry(bunny ? 0.02 : 0.032, bunny ? 0.19 : 0.09, 12),
-        toon('#e8a9b6'),
-      );
+      ear.scale.z = 0.45; g.add(ear);
+      const inner = new THREE.Mesh(new THREE.ConeGeometry(bunny ? 0.019 : 0.031, bunny ? 0.17 : 0.085, 12), toon('#e8a9b6'));
       inner.position.copy(ear.position); inner.position.z -= 0.012;
-      inner.rotation.copy(ear.rotation); inner.scale.set(0.72, 0.78, 0.3);
-      g.add(inner);
+      inner.rotation.copy(ear.rotation); inner.scale.set(0.7, 0.76, 0.3); g.add(inner);
     }
   }
   if (look.headAcc === 'halo') {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.011, 8, 28), toon('#ffe48a'));
-    ring.position.set(0, headY + 0.2, faceZ + 0.03);
-    ring.rotation.x = Math.PI / 2;
-    g.add(ring);
+    ring.position.set(0, headY + 0.22, faceZ + 0.04); ring.rotation.x = Math.PI / 2; g.add(ring);
   }
   if (look.faceAcc === 'eyepatch') {
     const patch = toon('#211d29');
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.055, 0.008), patch);
-    p.position.set(0.034, eyeY, faceZ - 0.006);
-    g.add(p);
-    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.008, 0.006), patch);
-    strap.position.set(0, eyeY + 0.045, faceZ - 0.004);
-    strap.rotation.z = -0.16;
-    g.add(strap);
+    const p = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.058, 0.008), patch);
+    p.position.set(0.036, eyeY, faceZ - 0.008); g.add(p);
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.009, 0.006), patch);
+    strap.position.set(0, eyeY + 0.05, faceZ - 0.006); strap.rotation.z = -0.16; g.add(strap);
     for (let i = 0; i < 5; i++) {
       const dot = new THREE.Mesh(new THREE.SphereGeometry(0.0022, 6, 5), toon('#b9b2c9'));
-      dot.position.set(0.018 + (i % 3) * 0.014, eyeY - 0.012 + Math.floor(i / 3) * 0.014, faceZ - 0.012);
-      g.add(dot);
+      dot.position.set(0.02 + (i % 3) * 0.014, eyeY - 0.012 + Math.floor(i / 3) * 0.014, faceZ - 0.014); g.add(dot);
     }
   } else if (look.faceAcc === 'glasses') {
     const frame = toon('#4a3b52');
     for (const s of [-1, 1]) {
       const r = new THREE.Mesh(new THREE.TorusGeometry(0.033, 0.004, 6, 20), frame);
-      r.position.set(s * 0.035, eyeY, faceZ - 0.006);
-      g.add(r);
+      r.position.set(s * 0.035, eyeY, faceZ - 0.008); g.add(r);
     }
     const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.004, 0.004), frame);
-    bridge.position.set(0, eyeY, faceZ - 0.006);
-    g.add(bridge);
+    bridge.position.set(0, eyeY, faceZ - 0.008); g.add(bridge);
   } else if (look.faceAcc === 'star') {
     const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.016), toon('#ffe48a'));
-    star.position.set(-0.075, 1.36, faceZ - 0.004);
-    g.add(star);
+    star.position.set(-0.08, 1.45, faceZ - 0.006); g.add(star);
   }
   if (look.neckAcc === 'choker') {
     const ch = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.009, 8, 20), toon('#3a3545'));
-    ch.position.set(0, 1.305, 0);
-    ch.rotation.x = Math.PI / 2;
-    g.add(ch);
+    ch.position.set(0, 1.4, 0); ch.rotation.x = Math.PI / 2; g.add(ch);
   } else if (look.neckAcc === 'ribbon') {
     const bow = new THREE.Mesh(new THREE.OctahedronGeometry(0.025), toon('#e7659b'));
-    bow.position.set(0, 1.29, -0.06);
-    g.add(bow);
+    bow.position.set(0, 1.39, -0.06); g.add(bow);
   }
   g.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.frustumCulled = false; });
   return g;
@@ -408,21 +381,23 @@ function bone(vrm: VRM, name: string): THREE.Object3D | null {
 }
 
 function pose(vrm: VRM, look: Look) {
-  const names = ['leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm', 'leftHand', 'rightHand',
+  const names = ['leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm',
     'leftUpperLeg', 'rightUpperLeg', 'head', 'spine', 'chest', 'hips'];
   const nodes = new Map(names.map((n) => [n, bone(vrm, n)]));
   nodes.forEach((n) => { if (n) { n.rotation.set(0, 0, 0); n.scale.set(1, 1, 1); } });
   const L = nodes.get('leftUpperArm'), R = nodes.get('rightUpperArm');
   const lArm = nodes.get('leftLowerArm'), rArm = nodes.get('rightLowerArm');
   const p = look.pose;
+  // normalized humanoid VRoid = T-поза; отрицательный угол поднимает руку
   const up = p === 'handsUp' || p === 'jump' || p === 'twirl' || p === 'wave' || p === 'peace';
-  const a = p === 'handsUp' || p === 'jump' ? 2.55 : p === 'twirl' ? 1.95 : p === 'wave' || p === 'peace' ? 2.35 : 0.16;
+  const a = p === 'handsUp' || p === 'jump' ? -1.55 : p === 'twirl' ? -1.85
+    : p === 'wave' || p === 'peace' ? -2.1 : 1.4;
   if (R) R.rotation.z = -a;
-  if (L) L.rotation.z = up ? a : -0.16;
-  if (rArm) rArm.rotation.z = p === 'peace' ? 0.5 : up ? 0.18 : 0.08;
-  if (lArm) lArm.rotation.z = up ? -0.18 : -0.08;
-  if (p === 'shy') { if (R) R.rotation.z = -0.1; if (L) L.rotation.z = 0.1; }
-  if (p === 'point' && R) R.rotation.z = -1.4;
+  if (L) L.rotation.z = up ? a : -1.4;
+  if (rArm) rArm.rotation.z = p === 'peace' ? 0.5 : up ? -0.18 : 0.08;
+  if (lArm) lArm.rotation.z = up ? 0.18 : -0.08;
+  if (p === 'shy') { if (R) R.rotation.z = -1.55; if (L) L.rotation.z = 1.55; }
+  if (p === 'point' && R) R.rotation.z = 0.05;
   if (p === 'contrapposto' || p === 'side') {
     const hips = nodes.get('hips'); if (hips) hips.rotation.z = 0.06;
     const spine = nodes.get('spine'); if (spine) spine.rotation.z = -0.07;
@@ -432,7 +407,6 @@ function pose(vrm: VRM, look: Look) {
     head.rotation.y = p === 'shy' ? -0.16 : p === 'side' ? 0.35 : p === 'twirl' ? 0.2 : 0;
     head.rotation.x = p === 'jump' ? -0.1 : 0;
   }
-  // формы тела и рост — мягкое масштабирование костей humanoid
   const shape = bodyShapeOf(look);
   const bust = BUST_FACTOR[look.bust] || 1;
   const chest = nodes.get('chest'); if (chest) chest.scale.set(shape.chest * bust, 1 + (bust - 1) * 0.35, shape.chest * bust);
@@ -442,31 +416,47 @@ function pose(vrm: VRM, look: Look) {
 
 /* --------------------------------------------------------------- сборка */
 
-/** Тонкий чёрный контур MToon-шейдером (в VRM0-ассете его не было). */
+function groupOf(name: string): GroupKey {
+  const n = name.toLowerCase();
+  if (n.includes('_hair') || n.includes('hair_')) return 'hair';
+  if (n.includes('eyeiris')) return 'eye';
+  if (n.includes('bottoms')) return 'bottom';
+  if (n.includes('tops')) return 'top';
+  if (n.includes('shoes')) return 'shoes';
+  if (n.includes('_skin') && n.includes('body')) return 'body';
+  if (n.includes('_skin') && n.includes('face')) return 'face';
+  if (n.includes('_cloth') || n.includes('dress')) return 'cloth';
+  // запасная классификация для других VRM-ассетов
+  if (n.includes('hair')) return 'hair';
+  if (n.includes('wear')) return 'cloth';
+  if (n.includes('body')) return 'body';
+  return 'other';
+}
+
+/** Тонкий контур MToon-шейдером там, где в ассете его нет (например, волосы VRoid). */
 function ensureOutlines(vrm: VRM) {
+  const outlineOf = new Map<MatLike, MatLike>();
   vrm.scene.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh || Array.isArray(m.material)) return;
-    const mat = m.material as MatLike & {
-      outlineWidthMode?: string;
-      outlineLightingMixFactor?: number;
-      clone?: () => MatLike;
-    };
+    const mat = m.material as MatLike & { clone?: () => MatLike };
     if (!mat.outlineColorFactor || !mat.clone) return;
     mat.outlineWidthMode = 'worldCoordinates';
     mat.outlineWidthFactor = 0.0045;
     mat.outlineColorFactor.set('#191620');
     if (mat.outlineLightingMixFactor !== undefined) mat.outlineLightingMixFactor = 0;
-    const outline = mat.clone() as MatLike;
-    outline.name = `${mat.name} (Outline)`;
-    outline.isOutline = true;
-    outline.side = THREE.BackSide;
+    let outline = outlineOf.get(mat);
+    if (!outline) {
+      outline = mat.clone();
+      outline.name = `${mat.name} (Outline)`;
+      outline.isOutline = true;
+      outline.side = THREE.BackSide;
+      outlineOf.set(mat, outline);
+    }
     m.material = [mat, outline];
     const geo = m.geometry;
     const count = geo.index ? geo.index.count : geo.getAttribute('position').count / 3;
-    geo.clearGroups();
-    geo.addGroup(0, count, 0);
-    geo.addGroup(0, count, 1);
+    geo.clearGroups(); geo.addGroup(0, count, 0); geo.addGroup(0, count, 1);
   });
 }
 
@@ -474,82 +464,77 @@ function getCache(vrm: VRM): ModelCache {
   const hit = caches.get(vrm);
   if (hit) return hit;
   ensureOutlines(vrm);
-  const groups: Record<string, MatLike[]> = { body: [], wear: [], eye: [], hair: [], face: [], other: [] };
+  const groups = Object.fromEntries(GROUP_KEYS.map((k) => [k, [] as MatLike[]])) as Record<GroupKey, MatLike[]>;
+  const meshes: Partial<Record<GroupKey, THREE.Object3D[]>> = {};
   const originalMaps = new Map<MatLike, THREE.Texture | null>();
-  const wearMeshes: THREE.Object3D[] = [];
   const seen = new Set<MatLike>();
   vrm.scene.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
     const mats = (Array.isArray(m.material) ? m.material : [m.material]) as MatLike[];
     for (const mat of mats) {
-      if (!mat || seen.has(mat)) continue;
+      if (!mat || seen.has(mat) || mat.isOutline) continue;
       seen.add(mat);
-      const n = (mat.name || '').toLowerCase();
-      const key = n.includes('body') ? 'body' : n.includes('wear') ? 'wear' : n.includes('eye') ? 'eye'
-        : n.includes('hair') ? 'hair' : n.includes('face') ? 'face' : 'other';
+      const key = groupOf(mat.name || '');
       groups[key].push(mat);
       originalMaps.set(mat, mat.map || null);
       if (mat.outlineColorFactor) mat.outlineColorFactor.set('#191620');
-      if (mat.outlineWidthFactor !== undefined && !mat.isOutline) mat.outlineWidthFactor = Math.max(mat.outlineWidthFactor, 0.55);
     }
-    if (mats.some((x) => x?.name?.toLowerCase().includes('wear'))) wearMeshes.push(m);
+    for (const mat of mats) {
+      if (!mat || mat.isOutline) continue;
+      const key = groupOf(mat.name || '');
+      (meshes[key] ||= []).push(m);
+    }
   });
-  // если имена материалов потерялись — определяем по имени меша
-  if (!groups.body.length) {
-    vrm.scene.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
-      const mats = (Array.isArray(m.material) ? m.material : [m.material]) as MatLike[];
-      for (const mat of mats) {
-        if (!mat || originalMaps.has(mat)) continue;
-        originalMaps.set(mat, mat.map || null);
-        const n = (m.name || '').toLowerCase();
-        const key = n.includes('body') || n.includes('cylinder') ? 'body'
-          : n.includes('hair') ? 'hair' : n.includes('eye') ? 'eye' : n.includes('face') ? 'face' : 'other';
-        groups[key].push(mat);
-      }
-    });
-  }
   const accessories = new THREE.Group();
   accessories.name = 'accessories-root';
   vrm.scene.add(accessories);
-  const c: ModelCache = {
-    vrm, bodyMat: groups.body, wearMat: groups.wear, eyeMat: groups.eye, hairMat: groups.hair,
-    faceMat: groups.face, otherMat: groups.other, wearMeshes, paint: null, accessories, originalMaps,
-  };
-  c.paint = collectPaint(vrm, groups.body);
+  const c: ModelCache = { groups, meshes, paint: collectPaint(vrm, groups.body), accessories, originalMaps };
   caches.set(vrm, c);
   return c;
 }
 
+function orig(c: ModelCache, key: GroupKey): THREE.Texture | null {
+  return c.originalMaps.get(c.groups[key][0]) || null;
+}
 function setMaps(mats: MatLike[], tex: THREE.Texture | null) {
   for (const m of mats) { m.map = tex; m.needsUpdate = true; }
 }
+function show(c: ModelCache, key: GroupKey, visible: boolean) {
+  for (const m of c.meshes[key] || []) m.visible = visible;
+}
 
-/** Применить весь образ к настоящей VRM-модели. */
+/** Применить весь образ к настоящей VRoid-модели. */
 export function applyLook(vrm: VRM, look: Look): void {
   const c = getCache(vrm);
-  const orig = (m: MatLike[]) => c.originalMaps.get(m[0]) || null;
+  const peek = look.top === 'none' && look.bottom === 'none' && look.dress === 'none';
 
   vrm.scene.scale.setScalar(MODEL_SCALE * (HEIGHT_FACTOR[look.height] || 1));
 
-  // волосы, глаза, одежда модели — перекраска с сохранением бликов
-  setMaps(c.hairMat, recolor(orig(c.hairMat), look.hairColor, 'hair', true) || orig(c.hairMat));
-  const eyeTex = recolor(orig(c.eyeMat), look.eyeColor, 'eye', true);
-  if (eyeTex) setMaps(c.eyeMat, eyeTex);
-  const wearTex = recolor(orig(c.wearMat), look.dress === 'none' ? look.topColor : look.dressColor, 'wear', true);
-  if (wearTex) setMaps(c.wearMat, wearTex);
+  const paint = (key: GroupKey, color: string, hi = false) => {
+    const t = recolor(orig(c, key), color, key, hi);
+    if (t) setMaps(c.groups[key], t);
+  };
+  paint('hair', look.hairColor, true);
+  paint('eye', look.eyeColor, true);
+  paint('top', look.dress !== 'none' ? look.dressColor : look.topColor);
+  paint('bottom', look.bottomColor);
+  paint('shoes', look.shoesColor);
+  paint('cloth', look.topColor);
+  paint('face', look.skin);
   if (c.paint) {
-    const bt = bodyTexture(c.paint, look, orig(c.bodyMat));
-    if (bt) setMaps(c.bodyMat, bt);
+    const bt = bodyTexture(c.paint, look, orig(c, 'body'));
+    if (bt) setMaps(c.groups.body, bt);
   }
-  const peek = look.top === 'none' && look.bottom === 'none' && look.dress === 'none';
-  for (const m of c.wearMeshes) m.visible = !peek && look.dress !== 'none';
 
-  // аксессуары поверх головы модели
+  // раздельные меши одежды VRoid скрываются/показываются как в самой игре
+  show(c, 'top', !peek && look.top !== 'none');
+  show(c, 'bottom', !peek && look.bottom !== 'none');
+  show(c, 'cloth', !peek && look.top !== 'none');
+  show(c, 'shoes', look.shoes !== 'none');
+
   c.accessories.clear();
-  const next = buildAccessories(vrm, look);
+  const next = buildAccessories(look);
   while (next.children.length) c.accessories.add(next.children[0]);
 
   expressions(vrm, look);
