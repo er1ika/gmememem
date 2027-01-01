@@ -51,7 +51,7 @@ export interface ItemDef {
 export interface SubTab {
   id: string;
   label: string;
-  kind: 'items' | 'colors' | 'palette' | 'sets' | 'looks' | 'girls';
+  kind: 'items' | 'colors' | 'palette' | 'sets' | 'looks' | 'girls' | 'views';
   slot?: keyof Look;
   items?: ItemDef[];
   colors?: string[];

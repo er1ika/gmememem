@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Avatar } from './components/Avatar';
+import { Avatar3D } from './components/Avatar3D';
+import { Portrait3D } from './components/Portrait3D';
 import { Icon } from './components/Icons';
 import { Thumb } from './components/Thumb';
 import {
@@ -147,7 +148,9 @@ export default function App() {
   const [panelOpen, setPanelOpen] = useState(true);
   const [modal, setModal] = useState<{ type: 'name' | 'save'; value: string } | null>(null);
   const [hint, setHint] = useState(true);
-  const svgRef = useRef<SVGSVGElement>(null);
+  const [spin, setSpin] = useState(false);
+  const [viewAngle, setViewAngle] = useState<number | undefined>(undefined);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const outerRef = useRef<Record<number, { top: string; bottom: string; dress: string }>>({});
 
   const category = CATEGORIES.find((c) => c.id === activeCat) || CATEGORIES[0];
@@ -246,36 +249,18 @@ export default function App() {
   };
 
   const download = () => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const clone = svg.cloneNode(true) as SVGSVGElement;
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    clone.setAttribute('width', '720');
-    clone.setAttribute('height', '1240');
-    const blob = new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 720;
-      canvas.height = 1240;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(img, 0, 0, 720, 1240);
-        canvas.toBlob((png) => {
-          if (!png) return;
-          const a = document.createElement('a');
-          a.href = URL.createObjectURL(png);
-          a.download = `кастом-каст-${look.name || 'тянка'}.png`;
-          a.click();
-          window.setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-        }, 'image/png');
-      }
-      URL.revokeObjectURL(url);
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    try {
+      const url = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `кастом-каст-${look.name || 'тянка'}.png`;
+      a.click();
       setToast('Открытка сохранена 📸');
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); setToast('Не получилось сохранить картинку'); };
-    img.src = url;
+    } catch {
+      setToast('Не получилось сохранить картинку');
+    }
   };
 
   const swatches = useMemo(() => style?.palette || [], [style]);
@@ -307,6 +292,10 @@ export default function App() {
               onClick={() => setModal({ type: 'save', value: `${look.name} · новый образ` })}>
               <Icon name="save" size={19} />
             </button>
+            <button type="button" className={`icon-btn ${spin ? 'accent' : ''}`} title="Вращать" aria-label="Вращать"
+              aria-pressed={spin} onClick={() => setSpin((v) => !v)}>
+              <Icon name="rotate" size={19} />
+            </button>
             <button type="button" className="icon-btn accent" title="Скачать открытку" aria-label="Скачать открытку" onClick={download}>
               <Icon name="download" size={19} />
             </button>
@@ -322,14 +311,14 @@ export default function App() {
                 onClick={() => selectGirl(i)}
                 title={`${g.name} · ${girlLabel(g)}`}
                 aria-label={`Выбрать героиню ${g.name}`} aria-pressed={i === state.active}>
-                <Avatar look={g} portrait className="girl-chip-avatar" />
+                <Portrait3D look={g} className="girl-chip-avatar" />
                 <span className="girl-chip-name">{g.name}</span>
                 {i === state.active && <span className="girl-chip-dot" />}
               </button>
             ))}
           </div>
           <div className="avatar-frame">
-            <Avatar look={look} className="avatar-svg" svgRef={svgRef} />
+            <Avatar3D look={look} className="avatar-svg" canvasRef={canvasRef} spinning={spin} angle={viewAngle} interactive />
             <div className="corner-deco top-left">✿</div>
             <div className="corner-deco top-right">✧</div>
           </div>
@@ -338,8 +327,8 @@ export default function App() {
             <span>{look.name || 'Без имени'}</span>
             <Icon name="edit" size={14} />
           </button>
-          {hint && <div className="hint">Листай гардероб внизу <span>↓</span></div>}
-          <div className="stage-badge">{(category.label)}</div>
+          {hint && <div className="hint">Крути тянку пальцем ↔ · гардероб внизу <span>↓</span></div>}
+          <div className="stage-badge">3D · {(category.label)}</div>
         </main>
 
         <section className={`panel ${panelOpen ? '' : 'is-closed'}`} aria-label="Гардероб">
@@ -463,6 +452,32 @@ export default function App() {
                   </>
                 )}
 
+                {/* поворот камеры */}
+                {tab.kind === 'views' && (
+                  <>
+                    <p className="grid-note">Тянка настоящая 3D — крути пальцем прямо на сцене, ставь ракурс или включай авто-вращение 🔄</p>
+                    <div className="view-buttons">
+                      {[
+                        { label: 'Спереди', a: 0, emoji: '◉' },
+                        { label: 'Слева', a: Math.PI / 2, emoji: '◀' },
+                        { label: 'Справа', a: -Math.PI / 2, emoji: '▶' },
+                        { label: 'Сзади', a: Math.PI, emoji: '◎' },
+                      ].map((v) => (
+                        <button type="button" key={v.label} className="view-btn"
+                          onClick={() => { setSpin(false); setViewAngle(v.a); setToast(`Ракурс «${v.label}»`); }}>
+                          <span className="view-emoji">{v.emoji}</span>
+                          {v.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button type="button" className={`save-look-btn ${spin ? 'is-on' : ''}`}
+                      onClick={() => { setSpin((v) => !v); setViewAngle(undefined); }}>
+                      <Icon name="rotate" size={18} /> {spin ? 'Остановить вращение' : 'Включить авто-вращение'}
+                    </button>
+                    <p className="grid-note soft">Сведи/разведи два пальца или покрути колесо мыши, чтобы приблизить персонажа.</p>
+                  </>
+                )}
+
                 {/* three girls */}
                 {tab.kind === 'girls' && (
                   <>
@@ -471,7 +486,7 @@ export default function App() {
                       {state.girls.map((g, i) => (
                         <div className={`girl-card ${i === state.active ? 'is-active' : ''}`} key={i}>
                           <button type="button" className="girl-card-main" onClick={() => selectGirl(i)}>
-                            <Avatar look={g} className="girl-card-avatar" />
+                            <Portrait3D look={g} className="girl-card-avatar" />
                             <span className="girl-card-name">{g.name}</span>
                             <span className="girl-card-meta">{girlLabel(g)}</span>
                             {i === state.active && <span className="girl-card-flag">Выбрана</span>}
@@ -502,7 +517,7 @@ export default function App() {
                       {PRESET_LOOKS.map((p) => (
                         <button type="button" key={p.id} className="look-card"
                           onClick={() => { dispatch({ type: 'replace', look: { ...p.look } }); setToast(`Образ «${p.name}»`); }}>
-                          <Avatar look={p.look} className="look-avatar" />
+                          <Portrait3D look={p.look} className="look-avatar" />
                           <span className="item-name">{p.name}</span>
                         </button>
                       ))}
@@ -516,7 +531,7 @@ export default function App() {
                           <div className="look-card-wrap" key={s.id}>
                             <button type="button" className="look-card"
                               onClick={() => { dispatch({ type: 'replace', look: { ...s.look } }); setToast(`Образ «${s.title}»`); }}>
-                              <Avatar look={s.look} className="look-avatar" />
+                              <Portrait3D look={s.look} className="look-avatar" />
                               <span className="item-name">{s.title}</span>
                             </button>
                             <button type="button" className="look-delete" aria-label="Удалить образ"

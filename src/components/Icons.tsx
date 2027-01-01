@@ -18,6 +18,8 @@ export function Icon({ name, size = 24, className, stroke = 'currentColor' }: Ic
       return <svg {...common}><circle cx="12" cy="12" r="8.5" /><path d="M8.5 11.5c.6-1 2-1 2.6 0M12.9 11.5c.6-1 2-1 2.6 0M9.5 15.5c1.5 1.4 3.5 1.4 5 0" /></svg>;
     case 'shirt':
       return <svg {...common}><path d="M8 4 5 6 3 9l3 2 1-1v10h8V10l1 1 3-2-2-3-3-2a4 4 0 0 1-6 0Z" /></svg>;
+    case 'rotate':
+      return <svg {...common}><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 5v6h-6" /><circle cx="12" cy="12" r="2.4" /></svg>;
     case 'body':
       return <svg {...common}><circle cx="12" cy="5" r="2.5" /><path d="M12 8c-2 0-3.5 1-4 3l-1.5 3c-.6 1.2-.2 2 1 2.3L8 16l-.5 4h3l.7-4h1.6l.7 4h3L16 16l.5-.2c1.2-.3 1.6-1.1 1-2.3L16 11c-.5-2-2-3-4-3" /><path d="M8.5 11.5 7 13M15.5 11.5 17 13" /></svg>;
     case 'heart':

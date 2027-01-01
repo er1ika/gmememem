@@ -347,6 +347,7 @@ export const CATEGORIES: CategoryDef[] = [
       { id: 'background', label: 'Декорации', kind: 'items', slot: 'background', items: BACKGROUNDS },
       { id: 'pose', label: 'Поза', kind: 'items', slot: 'pose', items: POSES },
       { id: 'sparkles', label: 'Блёстки', kind: 'items', slot: 'sparkles' },
+      { id: 'view', label: 'Поворот', kind: 'views' },
     ],
   },
   {
