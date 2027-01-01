@@ -16,11 +16,23 @@ const SKIN_LINE = '#c98d80';
 
 const V = (x: number, y: number, z: number): [number, number, number] => [x, y, z];
 
-function standard(color: string, opts: Partial<THREE.MeshStandardMaterialParameters> = {}) {
-  return new THREE.MeshStandardMaterial({
+let toonRamp: THREE.DataTexture | null = null;
+function gradientMap(): THREE.DataTexture {
+  if (toonRamp) return toonRamp;
+  // 4 дискретных уровня яркости — сел-шейдинг, как в Custom Cast
+  const steps = new Uint8Array([92, 92, 92, 255, 168, 168, 168, 255, 224, 224, 224, 255, 255, 255, 255, 255]);
+  const tex = new THREE.DataTexture(steps, 4, 1, THREE.RGBAFormat);
+  tex.minFilter = tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  toonRamp = tex;
+  return tex;
+}
+
+function standard(color: string, opts: Partial<THREE.MeshToonMaterialParameters> = {}) {
+  return new THREE.MeshToonMaterial({
     color: new THREE.Color(color),
-    roughness: 0.72,
-    metalness: 0.02,
+    gradientMap: gradientMap(),
     ...opts,
   });
 }
@@ -28,6 +40,8 @@ function standard(color: string, opts: Partial<THREE.MeshStandardMaterialParamet
 function soft(color: string, opacity = 0.4) {
   return standard(color, { transparent: true, opacity, depthWrite: false });
 }
+
+const OUTLINE = new THREE.MeshBasicMaterial({ color: '#191620', side: THREE.BackSide });
 
 /* ---------------------------------------------------------- узоры ткани */
 
@@ -91,10 +105,33 @@ function patternTexture(pattern: PatternId): THREE.CanvasTexture | null {
   return tex;
 }
 
-function fabric(color: string, pattern: PatternId, opts: Partial<THREE.MeshStandardMaterialParameters> = {}) {
+const letterCache = new Map<string, THREE.CanvasTexture>();
+function letterTexture(text: string): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const hit = letterCache.get(text);
+  if (hit) return hit;
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 128;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 128);
+    ctx.fillStyle = '#2c2a33';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 62px sans-serif';
+    ctx.fillText(text, 128, 48);
+    ctx.font = 'bold 30px sans-serif';
+    ctx.fillText('WWW WWW', 128, 96);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  letterCache.set(text, tex);
+  return tex;
+}
+
+function fabric(color: string, pattern: PatternId, opts: Partial<THREE.MeshToonMaterialParameters> = {}) {
   const tex = patternTexture(pattern);
   return standard(color, {
-    roughness: 0.64,
     side: THREE.DoubleSide,
     ...(tex ? { map: tex } : {}),
     ...opts,
@@ -117,6 +154,21 @@ function mesh(
   m.rotation.set(...rot);
   m.castShadow = true;
   m.receiveShadow = true;
+  // инвертированный hull — тонкий чёрный контур, как у моделек Custom Cast
+  if (!mat.transparent) {
+    geo.computeBoundingSphere();
+    const bs = geo.boundingSphere;
+    if (bs && bs.radius > 0.075) {
+      const o = new THREE.Mesh(geo, OUTLINE);
+      const sc = 1.035;
+      o.position.copy(bs.center.clone().multiplyScalar(1 - sc));
+      o.scale.setScalar(sc);
+      o.renderOrder = -1;
+      o.castShadow = false;
+      o.receiveShadow = false;
+      m.add(o);
+    }
+  }
   parent.add(m);
   return m;
 }
@@ -144,7 +196,7 @@ function lathe(parent: THREE.Object3D, points: [number, number][], mat: THREE.Ma
 }
 
 function bow(parent: THREE.Object3D, color: string, pos: [number, number, number], size = 1) {
-  const m = standard(color, { roughness: 0.5 });
+  const m = standard(color, {});
   const d = shade(color, -0.2);
   const g = new THREE.Group();
   g.position.set(...pos);
@@ -154,6 +206,18 @@ function bow(parent: THREE.Object3D, color: string, pos: [number, number, number
   cone(g, 0.075, 0.16, m, [0.09, 0, 0], [0, 0, -Math.PI / 2], [1, 1, 0.6]);
   parent.add(g);
   return g;
+}
+
+function strand(parent: THREE.Object3D, color: string, pos: [number, number, number], w: number, h: number, tilt = 0, mat?: THREE.Material) {
+  const shape = new THREE.Shape();
+  shape.moveTo(-w / 2, 0);
+  shape.lineTo(w / 2, 0);
+  shape.lineTo(w * 0.36, -h * 0.75);
+  shape.lineTo(0, -h);
+  shape.lineTo(-w * 0.36, -h * 0.75);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.022, bevelEnabled: false });
+  return mesh(parent, geo, mat || standard(color, { side: THREE.DoubleSide }), pos, [1, 1, 1], [0, 0, tilt]);
 }
 
 function starMesh(parent: THREE.Object3D, color: string, pos: [number, number, number], size = 0.05) {
@@ -223,7 +287,7 @@ export function buildCharacter(look: Look): THREE.Group {
 
   const root = new THREE.Group();
   root.name = 'character';
-  root.scale.y = HEIGHT_FACTOR[look.height] || 1;
+  root.scale.y = (HEIGHT_FACTOR[look.height] || 1) * 1.12;
 
   const all = new THREE.Group();
   all.scale.x = shape.width;
@@ -233,15 +297,18 @@ export function buildCharacter(look: Look): THREE.Group {
   const armsG = new THREE.Group(); armsG.scale.x = shape.chest;
   const lower = new THREE.Group(); lower.scale.x = shape.hips;
   const headG = new THREE.Group();
+  // чуть меньше голова относительно тела — пропорции как у моделек Custom Cast
+  headG.scale.set(0.93, 0.83, 0.93);
+  headG.position.y = 3.07 * 0.17;
   all.add(upper, armsG, lower, headG);
 
-  const skinMat = standard(skin, { roughness: 0.85 });
-  const skinShade = standard(shade(skin, -0.12), { roughness: 0.9 });
-  const hairMat = standard(hair, { roughness: 0.52, metalness: 0.06 });
-  const hairDark = standard(shade(hair, -0.28), { roughness: 0.6 });
-  const hairLight = standard(hi, { roughness: 0.45, transparent: true, opacity: 0.5, depthWrite: false });
-  const inkMat = standard(INK, { roughness: 0.5 });
-  const whiteMat = standard('#ffffff', { roughness: 0.35 });
+  const skinMat = standard(skin, {});
+  const skinShade = standard(shade(skin, -0.12), {});
+  const hairMat = standard(hair, {});
+  const hairDark = standard(shade(hair, -0.28), {});
+  const hairLight = standard(hi, { transparent: true, opacity: 0.5, depthWrite: false });
+  const inkMat = standard(INK, {});
+  const whiteMat = standard('#ffffff', {});
 
   /* ------------------------------------------------------------- ноги */
   const legX = 0.165;
@@ -268,12 +335,15 @@ export function buildCharacter(look: Look): THREE.Group {
 
   /* ------------------------------------------------------------- руки */
   const armAngle =
-    pose === 'wave' ? 2.35 : pose === 'peace' ? 2.15 : pose === 'shy' ? 0.05 : 0.16;
+    pose === 'wave' ? 2.35 : pose === 'peace' ? 2.15 : pose === 'shy' ? 0.05
+      : pose === 'handsUp' ? 2.75 : pose === 'point' ? 1.5 : pose === 'jump' ? 2.4
+        : pose === 'twirl' ? 1.9 : 0.16;
   for (const s of [-1, 1]) {
     const pivot = new THREE.Group();
     pivot.position.set(s * 0.315, 2.58, 0);
     // правая рука поднимается для «машет»/«знак мира», левая чуть в стороне
-    const a = s > 0 ? armAngle : (pose === 'shy' ? -0.05 : -0.16);
+    const bothUp = pose === 'handsUp' || pose === 'jump' || pose === 'twirl';
+    const a = s > 0 ? armAngle : (bothUp ? -armAngle : pose === 'shy' ? -0.05 : -0.16);
     pivot.rotation.z = a;
     armsG.add(pivot);
     capsule(pivot, 0.082, 0.72, skinMat, [0, -0.44, 0]);
@@ -291,12 +361,12 @@ export function buildCharacter(look: Look): THREE.Group {
 
   /* ------------------------------------------------------------- глаза */
   const eyeStyle = look.eyeStyle;
-  const eyeMat = standard(look.eyeColor, { roughness: 0.3, metalness: 0.1 });
-  const eyeDark = standard(shade(look.eyeColor, -0.55), { roughness: 0.3 });
+  const eyeMat = standard(look.eyeColor, {});
+  const eyeDark = standard(shade(look.eyeColor, -0.55), {});
   const eyeY = 3.085;
   for (const s of [-1, 1]) {
     const x = s * 0.145;
-    if (eyeStyle === 'happy') {
+    if (eyeStyle === 'happy' || (eyeStyle === 'wink' && s > 0)) {
       mesh(headG, new THREE.TorusGeometry(0.085, 0.014, 6, 18, Math.PI), inkMat, [x, eyeY, 0.292], [1, 0.85, 1], [0, 0, Math.PI]);
       continue;
     }
@@ -306,6 +376,11 @@ export function buildCharacter(look: Look): THREE.Group {
     ball(headG, 1, eyeDark, [x, eyeY - 0.008, 0.322], [0.027, 0.05 * sleepy, 0.012], 16);
     ball(headG, 0.022, whiteMat, [x - 0.022, eyeY + 0.03, 0.332], [1, 1, 0.5], 12);
     ball(headG, 0.01, whiteMat, [x + 0.026, eyeY - 0.025, 0.331], [1, 1, 0.5], 10);
+    // тёмный ободок радужки и нижняя линия ресниц — «нарисованный» аниме-глаз
+    mesh(headG, new THREE.TorusGeometry(0.062, 0.006, 5, 18), eyeDark,
+      [x, eyeY - 0.006, 0.324], [1, 1.28 * sleepy, 1]);
+    mesh(headG, new THREE.TorusGeometry(0.087, 0.005, 5, 18, Math.PI), standard(shade(INK, 0.22)),
+      [x, eyeY - 0.075 * sleepy, 0.306], [1, 0.45, 1], [0, 0, Math.PI]);
     // верхняя линия ресниц
     mesh(headG, new THREE.TorusGeometry(0.09, 0.013, 6, 18, Math.PI), inkMat,
       [x, eyeY + 0.008, 0.325], [1, 0.9 * sleepy, 1]);
@@ -321,14 +396,14 @@ export function buildCharacter(look: Look): THREE.Group {
   }
 
   /* брови, рот, румянец */
-  const browMat = standard(shade(hair, -0.3), { roughness: 0.7 });
+  const browMat = standard(shade(hair, -0.3), {});
   const browY = 3.215;
   for (const s of [-1, 1]) {
     const arched = look.brows === 'arched' ? 0.22 : look.brows === 'soft' ? 0.1 : 0;
     mesh(headG, new THREE.CapsuleGeometry(look.brows === 'thin' ? 0.008 : 0.012, 0.13, 4, 8), browMat,
       [s * 0.145, browY, 0.285], [1, 1, 0.4], [0, 0, Math.PI / 2 + s * arched]);
   }
-  const mouthMat = standard('#c9667f', { roughness: 0.5 });
+  const mouthMat = standard('#c9667f', {});
   const mouthY = 2.945;
   if (look.mouth === 'open') {
     ball(headG, 1, mouthMat, [0, mouthY, 0.30], [0.045, 0.038, 0.016], 16);
@@ -366,8 +441,15 @@ export function buildCharacter(look: Look): THREE.Group {
   // объём сзади для длинных причёсок
   if (hairStyle === 'long' || hairStyle === 'wavy') {
     ball(headG, 0.36, hairMat, [0, 2.55, -0.16], [1.25, 1.5, 0.85], 24);
+    // длинные прямые пряди до бёдер, как на референсах Custom Cast
+    strand(headG, hair, [0, 2.92, -0.29], 0.62, 1.5, 0, hairMat);
     for (const s of [-1, 1]) {
       capsule(headG, 0.11, 0.9, hairMat, [s * 0.26, 2.45, -0.12], [0, 0, s * 0.08]);
+      strand(headG, hair, [s * 0.3, 2.9, -0.22], 0.24, 1.42, -s * 0.05, hairMat);
+      strand(headG, hair, [s * 0.42, 2.98, -0.05], 0.15, 1.16, -s * 0.08, hairMat);
+    }
+    if (hairStyle === 'wavy') {
+      for (const s of [-1, 1]) strand(headG, hair, [s * 0.46, 2.5, -0.1], 0.2, 0.85, s * 0.14, hairMat);
     }
     if (hairStyle === 'wavy') {
       for (const s of [-1, 1]) ball(headG, 0.13, hairMat, [s * 0.29, 2.05, -0.12], [1, 1.1, 0.8], 16);
@@ -414,7 +496,7 @@ export function buildCharacter(look: Look): THREE.Group {
   }
 
   /* ---------------------------------------------------------- бра */
-  const braMat = fabric(look.braColor, look.braPattern, { roughness: 0.55 });
+  const braMat = fabric(look.braColor, look.braPattern, {});
   const braTrim = standard(isDark(look.braColor) ? shade(look.braColor, 0.3) : shade(look.braColor, -0.25));
   const bra = new THREE.Group();
   upper.add(bra);
@@ -440,7 +522,7 @@ export function buildCharacter(look: Look): THREE.Group {
   }
 
   /* -------------------------------------------------------- трусики */
-  const pantyMat = fabric(look.pantyColor, look.pantyPattern, { roughness: 0.6 });
+  const pantyMat = fabric(look.pantyColor, look.pantyPattern, {});
   const pantyTrim = standard(isDark(look.pantyColor) ? shade(look.pantyColor, 0.3) : shade(look.pantyColor, -0.25));
   const pantyTop = look.panty === 'highwaist' ? 2.08 : look.panty === 'shorts' ? 1.95 : 1.92;
   const pantyBottom = look.panty === 'shorts' ? 1.48 : 1.62;
@@ -459,8 +541,8 @@ export function buildCharacter(look: Look): THREE.Group {
   const st = look.stockings;
   if (st !== 'none') {
     const stMat = st === 'fishnet'
-      ? fabric(look.stockingsColor, 'lace', { roughness: 0.5, transparent: true, opacity: 0.55 })
-      : fabric(look.stockingsColor, 'none', { roughness: 0.55 });
+      ? fabric(look.stockingsColor, 'lace', { transparent: true, opacity: 0.55 })
+      : fabric(look.stockingsColor, 'none', {});
     const topY = st === 'socks' ? 0.5 : st === 'knee' ? 1.0 : st === 'thigh' ? 1.4 : 1.64;
     const len = Math.max(0.18, topY - 0.24);
     for (const s of [-1, 1]) {
@@ -493,6 +575,24 @@ export function buildCharacter(look: Look): THREE.Group {
       if (bottom === 'frilly' || bottom === 'pleated') {
         ring(lower, flare, 0.035, bMat, [0, cy - height / 2, 0], [1, 0.86, 1]);
       }
+      if (bottom === 'pleated') {
+        //каждая складка: тонкое тёмное ребро по окружности юбки
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2;
+          const r0 = 0.30, r1 = flare;
+          const y0 = 1.93, y1 = cy - height / 2;
+          mesh(lower, new THREE.CylinderGeometry(0.006, 0.006, 1, 5), bDark,
+            [(r0 + r1) / 2 * Math.sin(a), (y0 + y1) / 2, (r0 + r1) / 2 * Math.cos(a) * 0.86],
+            [1, Math.hypot(y0 - y1, r1 - r0), 1],
+            [Math.atan2((r1 - r0) * Math.cos(a) * 0.86, (y0 - y1)), 0, 0]);
+        }
+      }
+      // ремешок на бедре с пряжкой
+      if (bottom === 'pleated' || st === 'thigh') {
+        const strap = standard('#26232d');
+        ring(lower, 0.128, 0.018, strap, [legX, 1.36, 0], [1, 0.9, 0.9]);
+        mesh(lower, new THREE.BoxGeometry(0.075, 0.055, 0.018), standard('#b9b4c4'), [legX, 1.36, 0.122]);
+      }
       if (bottom === 'skort') {
         for (const s of [-1, 1]) capsule(lower, 0.14, 0.22, bMat, [s * legX, 1.5, 0]);
       }
@@ -506,12 +606,12 @@ export function buildCharacter(look: Look): THREE.Group {
   if (top !== 'none' && !dressOn) {
     const from = top === 'crop' ? 2.28 : top === 'cami' || top === 'bustier' ? 2.35 : 2.05;
     const to = top === 'cami' || top === 'bustier' ? 2.56 : 2.67;
-    lathe(upper, profileOffset(0.075, from, to), topMat, 0.87);
+    lathe(upper, profileOffset(top === 'tee' ? 0.13 : 0.075, top === 'tee' ? 1.72 : from, to), topMat, 0.87);
     if (top === 'cami' || top === 'bustier') {
       for (const s of [-1, 1]) mesh(upper, new THREE.CylinderGeometry(0.017, 0.017, 0.24, 8), topMat,
         [s * 0.17, 2.62, 0.11]);
     } else {
-      const long = top === 'sweater' || top === 'hoodie' || top === 'shirt';
+      const long = top === 'sweater' || top === 'hoodie' || top === 'shirt' || top === 'tee';
       for (const s of [-1, 1]) {
         const pivot = armsG.children[s > 0 ? 1 : 0] as THREE.Group | undefined;
         if (!pivot) continue;
@@ -525,7 +625,30 @@ export function buildCharacter(look: Look): THREE.Group {
         [s * 0.07, 2.45, 0.27]);
     }
     if (top === 'shirt') {
-      cone(upper, 0.13, 0.22, whiteMat, [0, 2.56, 0.24], [Math.PI / 2, 0, 0], [1, 1, 0.35]);
+      const collar = standard(shade(look.topColor, -0.42));
+      const stripe = standard(shade(look.topColor, -0.18));
+      cone(upper, 0.19, 0.36, collar, [0, 2.62, 0.11], [Math.PI / 2, 0, 0], [1, 1, 0.28]);
+      for (const s of [-1, 1]) {
+        strand(upper, shade(look.topColor, -0.42), [s * 0.18, 2.63, 0.245], 0.23, 0.34, s * 0.55, collar);
+        for (let k = 0; k < 2; k++)
+          mesh(upper, new THREE.BoxGeometry(0.21, 0.009, 0.008), stripe,
+            [s * 0.17, 2.59 - k * 0.035, 0.256], [1, 1, 1], [0, 0, s * 0.55]);
+      }
+      for (let k = 0; k < 5; k++) ball(upper, 0.011, stripe, [0, 2.5 - k * 0.115, 0.255], [1, 1, 0.4], 10);
+      // тёмный бант с длинными лентами, как у школьной блузки на скриншотах
+      const ribbon = standard('#41404b');
+      bow(upper, '#41404b', [0, 2.66, 0.26], 0.8);
+      strand(upper, '#41404b', [-0.05, 2.62, 0.27], 0.07, 0.48, 0.18, ribbon);
+      strand(upper, '#41404b', [0.06, 2.62, 0.27], 0.07, 0.42, -0.22, ribbon);
+    }
+    if (top === 'tee') {
+      const print = letterTexture('KUSA');
+      if (print) {
+        const m = new THREE.MeshBasicMaterial({ color: '#ffffff', map: print, transparent: true, depthWrite: false });
+        const p = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.2), m);
+        p.position.set(0, 2.42, 0.265);
+        upper.add(p);
+      }
     }
   }
 
@@ -537,6 +660,7 @@ export function buildCharacter(look: Look): THREE.Group {
     if (d === 'sundress' || d === 'evening') {
       for (const s of [-1, 1]) mesh(upper, new THREE.CylinderGeometry(0.018, 0.018, 0.24, 8), dMat, [s * 0.17, 2.62, 0.1]);
     }
+    if (d !== 'bunny') {
     const flare = d === 'lolita' ? 0.68 : d === 'evening' ? 0.6 : d === 'hoodiedress' ? 0.44 : 0.5;
     const height = d === 'evening' ? 1.35 : d === 'lolita' ? 0.78 : 0.72;
     mesh(lower, new THREE.CylinderGeometry(0.29, flare, height, 28, 1, true), dMat,
@@ -544,6 +668,19 @@ export function buildCharacter(look: Look): THREE.Group {
     if (d === 'lolita' || d === 'sailor') ring(lower, flare, 0.04, dMat, [0, 1.95 - height, 0], [1, 0.88, 1]);
     if (d === 'sailor') {
       cone(upper, 0.2, 0.3, whiteMat, [0, 2.6, 0.2], [Math.PI / 2, 0, 0], [1, 1, 0.3]);
+    }
+    }
+    if (d === 'bunny') {
+      lathe(lower, [[0, 1.5], [0.32, 1.58], [0.34, 1.8], [0.30, 2.0], [0, 2.0]], dMat, 0.84);
+      for (const s2 of [-1, 1]) mesh(upper, new THREE.CylinderGeometry(0.019, 0.019, 0.28, 8), dMat, [s2 * 0.19, 2.64, 0.08]);
+      const collar = standard('#f5f3f0');
+      cone(upper, 0.17, 0.2, collar, [0, 2.66, 0.13], [Math.PI / 2, 0, 0], [1, 1, 0.35]);
+      bow(upper, '#f2f1ee', [0, 2.62, 0.26], 0.95);
+      for (const s2 of [-1, 1]) {
+        const pivot = armsG.children[s2 > 0 ? 1 : 0] as THREE.Group | undefined;
+        if (pivot) ring(pivot, 0.095, 0.028, collar, [0, -0.82, 0], [1, 1, 1]);
+      }
+      ball(lower, 0.085, collar, [0, 1.82, -0.28], [1, 1, 0.85], 14);
     }
     if (d === 'hoodiedress') {
       for (const s of [-1, 1]) {
@@ -555,7 +692,7 @@ export function buildCharacter(look: Look): THREE.Group {
   }
 
   /* ------------------------------------------------------------ обувь */
-  const shoeMat = standard(look.shoesColor, { roughness: 0.45 });
+  const shoeMat = standard(look.shoesColor, {});
   const soleMat = standard(shade(look.shoesColor, -0.28));
   for (const s of [-1, 1]) {
     const x = s * legX;
@@ -578,7 +715,7 @@ export function buildCharacter(look: Look): THREE.Group {
   }
 
   /* ------------------------------------------------------ аксессуары */
-  const accMat = standard(look.headAccColor, { roughness: 0.5 });
+  const accMat = standard(look.headAccColor, {});
   if (look.headAcc === 'beret') {
     ball(headG, 0.36, accMat, [0.04, 3.4, -0.03], [1.05, 0.35, 1], 22);
     ball(headG, 0.035, accMat, [0.04, 3.52, -0.03], [1, 1, 1], 10);
@@ -588,7 +725,10 @@ export function buildCharacter(look: Look): THREE.Group {
     mesh(headG, new THREE.SphereGeometry(0.37, 22, 14, 0, Math.PI * 2, 0, Math.PI / 2), accMat, [0, 3.3, -0.02], [1, 0.75, 0.95]);
     ball(headG, 0.3, accMat, [0, 3.32, 0.24], [1, 0.08, 0.75], 18);
   } else if (look.headAcc === 'cat') {
-    for (const s of [-1, 1]) cone(headG, 0.13, 0.3, accMat, [s * 0.23, 3.44, -0.02], [0, 0, s * 0.2], [1, 1, 0.6]);
+    for (const s of [-1, 1]) {
+      cone(headG, 0.13, 0.3, accMat, [s * 0.23, 3.44, -0.02], [0, 0, s * 0.2], [1, 1, 0.6]);
+      cone(headG, 0.075, 0.2, standard('#e8a9b6'), [s * 0.23, 3.44, 0.02], [0, 0, s * 0.2], [1, 1, 0.45]);
+    }
   } else if (look.headAcc === 'headphones') {
     mesh(headG, new THREE.TorusGeometry(0.37, 0.035, 8, 24, Math.PI), accMat, [0, 3.14, -0.02], [1, 1, 1], [0, 0, 0]);
     for (const s of [-1, 1]) ball(headG, 0.1, accMat, [s * 0.36, 3.08, -0.02], [0.6, 1.2, 1], 16);
@@ -598,6 +738,11 @@ export function buildCharacter(look: Look): THREE.Group {
       ball(headG, 0.09, accMat, [0.26 + Math.cos(a) * 0.11, 3.35 + Math.sin(a) * 0.11, 0.13], [1, 0.6, 0.5], 12);
     }
     ball(headG, 0.05, standard('#ffe48a'), [0.26, 3.35, 0.18], [1, 1, 0.6], 12);
+  } else if (look.headAcc === 'bunny') {
+    for (const s2 of [-1, 1]) {
+      cone(headG, 0.09, 0.62, accMat, [s2 * 0.17, 3.66, -0.06], [0, 0, -s2 * 0.16], [1, 1, 0.55]);
+      cone(headG, 0.045, 0.46, standard(shade(look.headAccColor, 0.35)), [s2 * 0.17, 3.6, 0.0], [0, 0, -s2 * 0.16], [1, 1, 0.4]);
+    }
   } else if (look.headAcc === 'halo') {
     ring(headG, 0.27, 0.025, standard('#ffe48a', { emissive: new THREE.Color('#ffe48a'), emissiveIntensity: 0.3 }), [0, 3.62, -0.02]);
   }
@@ -608,6 +753,12 @@ export function buildCharacter(look: Look): THREE.Group {
     mesh(headG, new THREE.BoxGeometry(0.06, 0.012, 0.012), inkMat, [0, eyeY + 0.01, 0.34]);
   } else if (look.faceAcc === 'star') {
     starMesh(headG, '#ffe48a', [-0.235, 3.0, 0.255], 0.05);
+  } else if (look.faceAcc === 'eyepatch') {
+    const patch = standard('#211d29');
+    ball(headG, 1, patch, [0.145, eyeY + 0.01, 0.335], [0.125, 0.115, 0.02], 20);
+    mesh(headG, new THREE.BoxGeometry(0.62, 0.022, 0.012), patch, [0, 3.16, 0.24], [1, 1, 1], [0, 0, -0.18]);
+    mesh(headG, new THREE.BoxGeometry(0.46, 0.018, 0.012), patch, [-0.16, 2.9, 0.26], [1, 1, 1], [0, 0, 0.75]);
+    for (let i = 0; i < 5; i++) ball(headG, 0.006, standard('#b9b2c9'), [0.11 + (i % 3) * 0.035, 3.06 + Math.floor(i / 3) * 0.035, 0.357], [1, 1, 0.4], 8);
   } else if (look.faceAcc === 'bandaid') {
     mesh(headG, new THREE.BoxGeometry(0.13, 0.045, 0.012), standard('#ffc29f'), [0.225, 2.98, 0.26], [1, 1, 1], [0, 0, -0.3]);
   }
@@ -634,6 +785,19 @@ export function buildCharacter(look: Look): THREE.Group {
         } else {
           ball(pivot, 0.095, skinMat, [0, -0.92, 0], [1, 1.1, 0.8]);
         }
+      }
+    }
+  }
+
+  /* раскрытые ладони с пальцами для поз «руки вверх» */
+  if (pose === 'handsUp' || pose === 'jump' || pose === 'twirl') {
+    for (const p of armsG.children) {
+      const pivot = p as THREE.Group;
+      ball(pivot, 0.075, skinMat, [0, -0.94, 0.01], [0.85, 1.25, 0.35], 14);
+      for (let f = 0; f < 5; f++) {
+        const fx = -0.05 + f * 0.025;
+        capsule(pivot, 0.011, 0.075 - Math.abs(f - 2) * 0.008, skinMat,
+          [fx, -1.055 + Math.abs(f - 2) * 0.008, 0.01], [0, 0, (f - 2) * 0.07]);
       }
     }
   }

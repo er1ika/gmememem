@@ -81,6 +81,7 @@ export const EYE_STYLES: ItemDef[] = [
   it('sleepy', 'Сонные'),
   it('gentle', 'Нежные'),
   it('happy', 'Улыбчивые'),
+  it('wink', 'Подмигивание'),
 ];
 
 export const BROW_STYLES: ItemDef[] = [
@@ -109,7 +110,7 @@ export const BLUSH_STYLES: ItemDef[] = [
 
 export const TOPS: ItemDef[] = [
   it('none', 'Без верха'),
-  it('tee', 'Футболка'),
+  it('tee', 'Футболка оверсайз'),
   it('shirt', 'Рубашка'),
   it('sweater', 'Свитер'),
   it('crop', 'Кроп-топ'),
@@ -135,6 +136,7 @@ export const DRESSES: ItemDef[] = [
   it('lolita', 'Платье-лолита'),
   it('hoodiedress', 'Платье-худи'),
   it('evening', 'Вечернее платье'),
+  it('bunny', 'Наряд зайки'),
 ];
 
 export const BRAS: ItemDef[] = [
@@ -238,6 +240,7 @@ export const HEAD_ACC: ItemDef[] = [
   it('headphones', 'Наушники'),
   it('flower', 'Цветок'),
   it('halo', 'Ореол'),
+  it('bunny', 'Заячьи ушки'),
 ];
 
 export const FACE_ACC: ItemDef[] = [
@@ -245,6 +248,7 @@ export const FACE_ACC: ItemDef[] = [
   it('glasses', 'Круглые очки'),
   it('star', 'Звёздочка на щеке'),
   it('bandaid', 'Пластырь'),
+  it('eyepatch', 'Повязка на глаз'),
 ];
 
 export const NECK_ACC: ItemDef[] = [
@@ -264,6 +268,8 @@ export const BACKGROUNDS: ItemDef[] = [
   it('beach', 'Летний пляж'),
   it('room', 'Уютная комната'),
   it('studio', 'Студия'),
+  it('black', 'Чёрный'),
+  it('mono', 'Монохром'),
 ];
 
 export const POSES: ItemDef[] = [
@@ -271,6 +277,12 @@ export const POSES: ItemDef[] = [
   it('wave', 'Машет рукой'),
   it('peace', 'Знак мира'),
   it('shy', 'Застенчивая'),
+  it('handsUp', 'Руки вверх'),
+  it('contrapposto', 'Наклон'),
+  it('point', 'Показывает'),
+  it('jump', 'Прыжок'),
+  it('side', 'В профиль'),
+  it('twirl', 'Поворот'),
 ];
 
 export interface CategoryDef {
@@ -358,42 +370,42 @@ export const CATEGORIES: CategoryDef[] = [
 
 export const DEFAULT_LOOK: Look = {
   name: 'Мия',
-  skin: '#ffe2d2',
+  skin: '#fff0e6',
   body: 'standard',
   bust: 'medium',
   height: 'normal',
   hairStyle: 'long',
-  hairColor: '#f49cc3',
+  hairColor: '#1c1a22',
   hairHighlight: 'none',
-  eyeStyle: 'sparkle',
-  eyeColor: '#8a68d8',
+  eyeStyle: 'classic',
+  eyeColor: '#5b4150',
   brows: 'soft',
   mouth: 'smile',
   blush: 'soft',
-  top: 'sweater',
-  topColor: '#fff2df',
+  top: 'shirt',
+  topColor: '#f2f1ee',
   topPattern: 'none',
   bottom: 'pleated',
-  bottomColor: '#d8c2ff',
+  bottomColor: '#2b3048',
   bottomPattern: 'none',
   dress: 'none',
   dressColor: '#ffd2e2',
   dressPattern: 'none',
   bra: 'lace',
-  braColor: '#ffd7e4',
+  braColor: '#fff9fb',
   braPattern: 'lace',
   panty: 'lace',
-  pantyColor: '#ffd7e4',
+  pantyColor: '#fff9fb',
   pantyPattern: 'lace',
-  stockings: 'knee',
-  stockingsColor: '#ffffff',
-  shoes: 'loafers',
-  shoesColor: '#b98b6e',
-  headAcc: 'beret',
-  headAccColor: '#ff9cc3',
-  faceAcc: 'none',
+  stockings: 'thigh',
+  stockingsColor: '#2a2731',
+  shoes: 'sneakers',
+  shoesColor: '#26242d',
+  headAcc: 'cat',
+  headAccColor: '#2b2833',
+  faceAcc: 'eyepatch',
   neckAcc: 'ribbon',
-  background: 'sakura',
+  background: 'black',
   pose: 'stand',
   sparkles: true,
 };
@@ -442,6 +454,29 @@ export const PRESET_LOOKS: { id: string; name: string; look: Look }[] = [
       pantyColor: '#e4526a', pantyPattern: 'hearts', stockings: 'none', stockingsColor: '#ffffff',
       shoes: 'sneakers', shoesColor: '#e85a6a', headAcc: 'headphones', headAccColor: '#ff9cc3',
       faceAcc: 'glasses', neckAcc: 'pendant', background: 'studio', pose: 'peace',
+    },
+  },
+  {
+    id: 'preset_bunny', name: 'Коко · Зайка', look: {
+      ...DEFAULT_LOOK, name: 'Коко', body: 'slim', bust: 'medium', height: 'tall',
+      hairStyle: 'long', hairColor: '#17151c', eyeStyle: 'sleepy', eyeColor: '#4b3640',
+      top: 'none', bottom: 'none', dress: 'bunny', dressColor: '#211f2a', dressPattern: 'none',
+      bra: 'lace', braColor: '#f7f5f2', braPattern: 'none', panty: 'lace',
+      pantyColor: '#f7f5f2', pantyPattern: 'none', stockings: 'fishnet', stockingsColor: '#191820',
+      shoes: 'heels', shoesColor: '#211f2a', headAcc: 'bunny', headAccColor: '#211f2a',
+      faceAcc: 'none', neckAcc: 'choker', background: 'mono', pose: 'handsUp',
+    },
+  },
+  {
+    id: 'preset_kusa', name: 'Ая · KUSA', look: {
+      ...DEFAULT_LOOK, name: 'Ая', body: 'slim', bust: 'small', height: 'normal',
+      hairStyle: 'long', hairColor: '#191720', eyeStyle: 'wink', eyeColor: '#5b4150',
+      top: 'tee', topColor: '#1f1d25', topPattern: 'none', bottom: 'none',
+      dress: 'none', bra: 'cami', braColor: '#fff9fb', braPattern: 'none',
+      panty: 'shorts', pantyColor: '#fff9fb', pantyPattern: 'none',
+      stockings: 'thigh', stockingsColor: '#24222c', shoes: 'sneakers', shoesColor: '#f5f3f0',
+      headAcc: 'cat', headAccColor: '#191720', faceAcc: 'none', neckAcc: 'none',
+      background: 'black', pose: 'handsUp',
     },
   },
   {
@@ -501,7 +536,7 @@ export function randomLook(current: Look): Look {
 
 /** Три героини — у каждой свой персонаж, форма тела и гардероб. */
 export const DEFAULT_GIRLS: Look[] = [
-  { ...PRESET_LOOKS[0].look },
-  { ...PRESET_LOOKS[1].look },
-  { ...PRESET_LOOKS[3].look },
+  PRESET_LOOKS[0].look,
+  PRESET_LOOKS.find((p) => p.id === 'preset_bunny')!.look,
+  PRESET_LOOKS.find((p) => p.id === 'preset_kusa')!.look,
 ];

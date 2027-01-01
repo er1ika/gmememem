@@ -29,6 +29,7 @@ export function Thumb({ kind, id, color = '#ffd2e2', pattern = 'none', size = 64
     pattern !== 'none' ? <path d={d} fill={`url(#${patId})`} opacity="0.65" /> : null;
 
   const eye = (cx: number) => {
+    if (id === 'wink') return <g><path d={`M44 42 Q52 34 60 42`} fill="none" stroke="#4a3b52" strokeWidth="2.4" strokeLinecap="round" />{eye(28)}</g>;
     if (id === 'happy') return <path d={`M${cx - 8} 44 Q${cx} 34 ${cx + 8} 44`} fill="none" stroke="#4a3b52" strokeWidth="2.4" strokeLinecap="round" />;
     const ry = id === 'sleepy' ? 6 : 9;
     return (
@@ -134,6 +135,12 @@ export function Thumb({ kind, id, color = '#ffd2e2', pattern = 'none', size = 64
       }
       case 'dress': {
         if (id === 'none') return <path d="M40 22 L40 58 M28 40 L52 40" stroke="#d6c9dc" strokeWidth="2.4" strokeLinecap="round" />;
+        if (id === 'bunny') return <g>
+          <path d="M32 14 L26 4 Q32 2 34 14 Z M48 14 L54 4 Q48 2 46 14 Z" fill={dark} stroke={dark} strokeWidth="1.2" />
+          <path d="M30 18 Q40 24 50 18 L54 42 Q40 48 26 42 Z" fill={c} stroke={dark} strokeWidth="1.6" />
+          <path d="M28 18 L40 30 L52 18" fill="none" stroke="#f5f3f0" strokeWidth="3" />
+          <path d="M40 30 l-5 8 5 2 5 -2 Z" fill="#f5f3f0" />
+        </g>;
         const d = id === 'evening' ? 'M30 24 Q40 30 50 24 L52 46 Q60 58 63 68 Q40 72 17 68 Q20 58 28 46 Z'
           : id === 'hoodiedress' ? 'M28 20 Q40 16 52 20 L54 44 L60 62 Q40 67 20 62 L26 44 Z'
             : id === 'lolita' ? 'M28 20 L52 20 L54 40 L64 58 Q58 62 52 59 Q46 65 40 61 Q34 65 28 59 Q22 62 16 58 L26 40 Z'
@@ -234,6 +241,7 @@ export function Thumb({ kind, id, color = '#ffd2e2', pattern = 'none', size = 64
         if (id === 'bow') return <path d="M40 40 Q18 24 16 40 Q18 56 40 42 Q62 24 64 40 Q62 56 40 42 Z" fill={c} stroke={dark} strokeWidth="1.6" />;
         if (id === 'cap') return <g><path d="M18 44 Q20 22 40 22 Q60 22 62 44 Z" fill={c} stroke={dark} strokeWidth="1.6" /><path d="M18 44 Q40 38 68 48 Q58 56 40 48 Z" fill={shade(c, -0.1)} stroke={dark} strokeWidth="1.4" /></g>;
         if (id === 'cat') return <g><path d="M18 48 L14 20 L36 40 Z M62 48 L66 20 L44 40 Z" fill={c} stroke={dark} strokeWidth="1.6" /></g>;
+        if (id === 'bunny') return <g><path d="M28 52 Q22 24 30 8 Q38 18 36 52 Z M52 52 Q58 24 50 8 Q42 18 44 52 Z" fill={c} stroke={dark} strokeWidth="1.6" /><path d="M31 46 Q28 24 31 14 Q34 24 33 46 Z M49 46 Q52 24 49 14 Q46 24 47 46 Z" fill="#f3dfe8" /></g>;
         if (id === 'headphones') return <g><path d="M18 50 Q18 20 40 20 Q62 20 62 50" fill="none" stroke={dark} strokeWidth="5" /><rect x="12" y="40" width="12" height="22" rx="5" fill={c} stroke={dark} strokeWidth="1.4" /><rect x="56" y="40" width="12" height="22" rx="5" fill={c} stroke={dark} strokeWidth="1.4" /></g>;
         if (id === 'flower') return <g>{[0, 60, 120, 180, 240, 300].map((a) => <ellipse key={a} cx="40" cy="28" rx="7" ry="12" transform={`rotate(${a} 40 40)`} fill={c} stroke={dark} strokeWidth="1" />)}<circle cx="40" cy="40" r="6" fill="#ffe48a" /></g>;
         return <ellipse cx="40" cy="34" rx="26" ry="7" fill="none" stroke="#ffe48a" strokeWidth="4" />;
@@ -242,6 +250,7 @@ export function Thumb({ kind, id, color = '#ffd2e2', pattern = 'none', size = 64
         if (id === 'none') return <path d="M40 22 L40 58 M28 40 L52 40" stroke="#d6c9dc" strokeWidth="2.4" strokeLinecap="round" />;
         if (id === 'glasses') return <g fill="none" stroke="#4a3b52" strokeWidth="2"><circle cx="27" cy="40" r="11" /><circle cx="53" cy="40" r="11" /><path d="M38 39 Q40 37 42 39" /></g>;
         if (id === 'star') return <path d="M40 18 l4 11 11 4 -11 4 -4 11 -4 -11 -11 -4 11 -4 Z" fill="#ffe48a" stroke="#d4a247" strokeWidth="1.4" />;
+        if (id === 'eyepatch') return <g><path d="M14 26 L68 42" stroke="#26222d" strokeWidth="3" /><path d="M44 32 Q58 28 60 42 Q54 52 44 46 Z" fill="#26222d" stroke="#111" strokeWidth="1.4" /><circle cx="50" cy="38" r="1" fill="#9e98ab" /><circle cx="54" cy="40" r="1" fill="#9e98ab" /><circle cx="26" cy="40" r="7" fill="#fff" stroke="#4a3b52" strokeWidth="1.4" /><circle cx="26" cy="40" r="4" fill="#5b4150" /></g>;
         return <rect x="24" y="34" width="32" height="12" rx="4" transform="rotate(-12 40 40)" fill="#ffc29f" stroke="#d99878" strokeWidth="1.4" />;
       }
       case 'neckAcc': {
@@ -252,8 +261,9 @@ export function Thumb({ kind, id, color = '#ffd2e2', pattern = 'none', size = 64
         return <g><path d="M22 24 Q40 52 58 24" fill="none" stroke="#e5b86a" strokeWidth="2" /><path d="M40 42 l6 8 -6 8 -6 -8 Z" fill="#ffe48a" stroke="#d4a247" strokeWidth="1.2" /></g>;
       }
       case 'pose': {
-        const arm = id === 'wave' ? 'M56 34 L68 16' : id === 'peace' ? 'M56 34 L68 22' : id === 'shy' ? 'M56 34 L48 48' : 'M56 34 L60 54';
-        const armL = id === 'shy' ? 'M24 34 L32 48' : 'M24 34 L20 54';
+        const up = id === 'handsUp' || id === 'jump' || id === 'twirl';
+        const arm = up ? 'M56 34 L64 10' : id === 'wave' ? 'M56 34 L68 16' : id === 'peace' ? 'M56 34 L68 22' : id === 'shy' ? 'M56 34 L48 48' : 'M56 34 L60 54';
+        const armL = up ? 'M24 34 L16 10' : id === 'shy' ? 'M24 34 L32 48' : id === 'point' || id === 'twirl' ? 'M24 34 L14 40' : 'M24 34 L20 54';
         return (
           <g>
             <circle cx="40" cy="22" r="10" fill="#ffe2d2" stroke="#c98d80" strokeWidth="1.3" />
@@ -278,12 +288,15 @@ export function Thumb({ kind, id, color = '#ffd2e2', pattern = 'none', size = 64
         const bg: Record<string, string> = {
           sakura: '#ffd9eb', candy: '#f6d9ff', lavender: '#e3d6ff', mint: '#d6f6e8',
           night: '#4b3e80', beach: '#c9edff', room: '#ffe9d9', studio: '#f0eaff',
+          black: '#0a0a0a', mono: '#dcdcdc',
         };
         return (
           <g>
             <rect x="12" y="12" width="56" height="56" rx="12" fill={bg[id] || '#ffe8f3'} />
             <circle cx="48" cy="28" r="9" fill="#fff" opacity="0.7" />
             <path d="M12 54 Q28 46 40 54 T68 54 L68 68 L12 68 Z" fill="#fff" opacity="0.5" />
+            {id === 'mono' && <g stroke="#111" opacity="0.5"><path d="M20 12 V68 M28 12 V68 M44 12 V68 M58 12 V68" strokeWidth="2" /><path d="M34 12 V68" strokeWidth="5" /></g>}
+            {id === 'black' && <circle cx="40" cy="38" r="14" fill="#fff" opacity="0.16" />}
             {id === 'night' && <path d="M25 22 l2 5 5 2 -5 2 -2 5 -2 -5 -5 -2 5 -2 Z" fill="#fff4cf" />}
           </g>
         );

@@ -23,6 +23,8 @@ export const THEMES: Record<string, SceneTheme> = {
   beach: { top: '#ccefff', bottom: '#9fdcf2', floor: '#fff4d8', accent: '#ffffff', dark: false },
   room: { top: '#fff0e0', bottom: '#ffd9e8', floor: '#f7d7c4', accent: '#ffb79a', dark: false },
   studio: { top: '#f5f1ff', bottom: '#dcd2fa', floor: '#ffffff', accent: '#cbb9f2', dark: false },
+  black: { top: '#000000', bottom: '#000000', floor: '#0a0a0a', accent: '#ffffff', dark: true },
+  mono: { top: '#f2f2f2', bottom: '#0d0d0d', floor: '#1a1a1a', accent: '#cccccc', dark: true },
 };
 
 export function themeOf(look: Look) {
@@ -51,6 +53,34 @@ function gradientTexture(theme: SceneTheme): THREE.CanvasTexture | null {
   gradientCache = tex;
   gradientKey = key;
   return tex;
+}
+
+let monoTextureCache: THREE.CanvasTexture | null = null;
+function monoTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  if (monoTextureCache) return monoTextureCache;
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 512;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#101010';
+    ctx.fillRect(0, 0, 256, 512);
+    let seed = 7;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    for (let i = 0; i < 130; i++) {
+      const x = rnd() * 256, w = 1 + rnd() * 16;
+      ctx.fillStyle = rnd() > 0.55 ? `rgba(255,255,255,${0.05 + rnd() * 0.3})` : `rgba(0,0,0,${0.2 + rnd() * 0.6})`;
+      ctx.fillRect(x, 0, w, 512);
+    }
+    for (let i = 0; i < 12; i++) {
+      const y = rnd() * 512;
+      ctx.fillStyle = `rgba(255,255,255,${0.03 + rnd() * 0.12})`;
+      ctx.fillRect(0, y, 256, 1 + rnd() * 5);
+    }
+  }
+  monoTextureCache = new THREE.CanvasTexture(c);
+  monoTextureCache.colorSpace = THREE.SRGBColorSpace;
+  return monoTextureCache;
 }
 
 let shadowTexture: THREE.CanvasTexture | null = null;
@@ -101,13 +131,14 @@ export interface BuiltScene {
 export function createScene(look: Look, opts: { portrait?: boolean; sparkles?: boolean } = {}): BuiltScene {
   const theme = themeOf(look);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(theme.bottom);
+  scene.background = new THREE.Color(theme.top === '#f2f2f2' ? '#111111' : theme.bottom);
   const animated: THREE.Object3D[] = [];
   const owned: { geo?: THREE.BufferGeometry; mat?: THREE.Material; tex?: THREE.Texture }[] = [];
   const track = <T extends THREE.Mesh>(m: T): T => { owned.push({ geo: m.geometry, mat: m.material as THREE.Material }); return m; };
 
-  if (!opts.portrait) {
-    const grad = gradientTexture(theme);
+  if (!opts.portrait && look.background !== 'black') {
+    const mono = look.background === 'mono' ? monoTexture() : null;
+    const grad = mono || (look.background === 'black' ? null : gradientTexture(theme));
     if (grad) {
       const planeMat = new THREE.MeshBasicMaterial({ map: grad, depthWrite: false, toneMapped: false });
       const plane = track(new THREE.Mesh(new THREE.PlaneGeometry(40, 26), planeMat));
@@ -130,14 +161,14 @@ export function createScene(look: Look, opts: { portrait?: boolean; sparkles?: b
   }
 
   /* свет: ключевой + заполняющий + контровой, как в 3D-редакторе персонажей */
-  scene.add(new THREE.AmbientLight(0xffffff, theme.dark ? 1.1 : 1.35));
-  const key = new THREE.DirectionalLight(0xffffff, 2.1);
+  scene.add(new THREE.AmbientLight(0xffffff, 1.05));
+  const key = new THREE.DirectionalLight(0xffffff, 1.9);
   key.position.set(2.6, 5.2, 5.5);
   scene.add(key);
   const fill = new THREE.DirectionalLight(theme.dark ? 0xb9a8ff : 0xffd9ea, 0.85);
   fill.position.set(-4, 2.4, 3);
   scene.add(fill);
-  const rim = new THREE.DirectionalLight(theme.accent, 1.25);
+  const rim = new THREE.DirectionalLight(theme.accent, 0.55);
   rim.position.set(0, 3.6, -4.5);
   scene.add(rim);
 
@@ -153,7 +184,7 @@ export function createScene(look: Look, opts: { portrait?: boolean; sparkles?: b
   });
   const decorGroup = new THREE.Group();
   scene.add(decorGroup);
-  if (!opts.portrait) {
+  if (!opts.portrait && look.background !== 'black') {
     let geo: THREE.BufferGeometry;
     if (look.background === 'sakura' || look.background === 'room') geo = new THREE.ShapeGeometry(petalShape());
     else geo = new THREE.ShapeGeometry(starShape(0.14));

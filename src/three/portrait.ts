@@ -33,8 +33,7 @@ export function getPortrait(look: Look): string | null {
       renderer.setPixelRatio(1);
       renderer.setSize(180, 220);
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.18;
+      renderer.toneMapping = THREE.NoToneMapping;
     }
     const theme = themeOf(look);
     const built = createScene(look, { portrait: true, sparkles: false });
@@ -42,8 +41,8 @@ export function getPortrait(look: Look): string | null {
     const character = buildCharacter(look);
     built.scene.add(character);
     const camera = new THREE.PerspectiveCamera(32, 180 / 220, 0.1, 50);
-    camera.position.set(0, 3.05, 2.45);
-    camera.lookAt(0, 2.98, 0);
+    camera.position.set(0, 3.42, 2.6);
+    camera.lookAt(0, 3.35, 0);
     renderer.render(built.scene, camera);
     const url = renderer.domElement.toDataURL('image/png');
     built.scene.remove(character);

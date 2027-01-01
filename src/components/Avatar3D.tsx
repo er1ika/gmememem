@@ -52,12 +52,11 @@ export function Avatar3D({ look, className, canvasRef, spinning = false, angle, 
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMapping = THREE.NoToneMapping;
 
     const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
-    camera.position.set(0, 1.98, 7.7);
-    camera.lookAt(0, 1.78, 0);
+    camera.position.set(0, 2.05, 8.3);
+    camera.lookAt(0, 1.98, 0);
     const rt: Runtime = { renderer, camera, velocity: 0 };
     runtime.current = rt;
     setReady((v) => v + 1);
