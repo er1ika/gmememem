@@ -314,6 +314,10 @@ export default function App() {
                 <span className="play-icon">{spin ? '❚❚' : '▶'}</span>
                 <span>{spin ? 'Пауза' : 'Старт'}</span>
               </button>
+              <div className="zoom-pair">
+                <button type="button" aria-label="Приблизить" onClick={() => window.dispatchEvent(new CustomEvent('cc-zoom', { detail: -1 }))}>＋</button>
+                <button type="button" aria-label="Отдалить" onClick={() => window.dispatchEvent(new CustomEvent('cc-zoom', { detail: 1 }))}>−</button>
+              </div>
             </div>
 
             <div className="side-right">
@@ -480,8 +484,8 @@ export default function App() {
                 <button type="button" className="color-btn blue" onClick={() => setModal({ type: 'settings', value: '' })}>
                   <Icon name="settings" size={20} /><span>Настройки</span>
                 </button>
-                <button type="button" className="color-btn green" onClick={() => { setCheckMode(true); setToast('Режим просмотра — нажми «Вернуться»'); }}>
-                  <Icon name="check" size={20} /><span>Проверка</span>
+                <button type="button" className="color-btn green" onClick={() => { setCheckMode(true); setToast('Осмотр модели — нажми «Вернуться»'); }}>
+                  <Icon name="check" size={20} /><span>Осмотр</span>
                 </button>
                 <button type="button" className="color-btn purple" onClick={() => { setGroupId('customize'); setActiveTabId('background'); setCheckMode(false); }}>
                   <Icon name="image" size={20} /><span>Фон</span>
@@ -512,7 +516,7 @@ export default function App() {
               {modal.type === 'help' && (
                 <>
                   <h2>Помощь ✦</h2>
-                  <p>Крути модельку пальцем влево-вправо, своди пальцы для зума. Нижние жёлтые кнопки — разделы гардероба, белые полоски — категории предметов. «Проверка» скрывает интерфейс, «Позы / Эмоции» меняет позу и выражение лица. Бельё настраивается в разделе «Одежда» → «Бра и топы» / «Трусики» / «Комплекты».</p>
+                  <p>Крути модельку пальцем влево-вправо, своди пальцы для зума. Нижние жёлтые кнопки — разделы гардероба, белые полоски — категории предметов. «Осмотр» скрывает интерфейс, «Позы / Эмоции» меняет позу и выражение лица. Бельё настраивается в разделе «Одежда» → «Бра и топы» / «Трусики» / «Комплекты».</p>
                 </>
               )}
               {modal.type === 'settings' && (

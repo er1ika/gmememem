@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type Ref } from 'react';
 import * as THREE from 'three';
 import type { Look } from '../types';
-import { buildCharacter, disposeCharacter } from '../three/character';
+import { applyLook, loadVRM } from '../three/vrm';
 import { createScene, type BuiltScene } from '../three/scene';
+import type { VRM } from '@pixiv/three-vrm';
 
 interface Avatar3DProps {
   look: Look;
@@ -17,18 +18,20 @@ interface Runtime {
   renderer: THREE.WebGLRenderer;
   camera: THREE.PerspectiveCamera;
   scene?: BuiltScene;
-  character?: THREE.Group;
+  vrm?: VRM;
+  root?: THREE.Group;
   velocity: number;
   targetY?: number;
 }
 
-/** Настоящий 3D-персонаж: WebGL-сцена, drag-вращение, зум, автоспин. */
+/** Настоящая VRM-модель (GLB + MToon), осмотр: вращение, зум, автоспин. */
 export function Avatar3D({ look, className, canvasRef, spinning = false, angle, interactive = true }: Avatar3DProps) {
   const localRef = useRef<HTMLCanvasElement | null>(null);
   const runtime = useRef<Runtime | null>(null);
   const spinRef = useRef(spinning);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(0);
+  const [modelReady, setModelReady] = useState(0);
 
   const assignCanvas = (node: HTMLCanvasElement | null) => {
     localRef.current = node;
@@ -91,14 +94,14 @@ export function Avatar3D({ look, className, canvasRef, spinning = false, angle, 
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (pinch) camera.position.z = THREE.MathUtils.clamp(camera.position.z - (d - pinch) * 0.012, 4.6, 11);
+        if (pinch) camera.position.z = THREE.MathUtils.clamp(camera.position.z - (d - pinch) * 0.004, 2.6, 11);
         pinch = d;
         return;
       }
-      if (!dragging || !rt.character) return;
+      if (!dragging || !rt.root) return;
       const dx = e.clientX - lastX;
       lastX = e.clientX;
-      rt.character.rotation.y += dx * 0.009;
+      rt.root.rotation.y += dx * 0.009;
       rt.velocity = dx * 0.0035;
       rt.targetY = undefined;
       e.preventDefault();
@@ -112,7 +115,7 @@ export function Avatar3D({ look, className, canvasRef, spinning = false, angle, 
     };
     const wheel = (e: WheelEvent) => {
       if (!interactive) return;
-      camera.position.z = THREE.MathUtils.clamp(camera.position.z + e.deltaY * 0.006, 4.6, 11);
+      camera.position.z = THREE.MathUtils.clamp(camera.position.z + e.deltaY * 0.003, 2.6, 11);
       e.preventDefault();
     };
     canvas.addEventListener('pointerdown', down);
@@ -120,25 +123,36 @@ export function Avatar3D({ look, className, canvasRef, spinning = false, angle, 
     canvas.addEventListener('pointerup', up);
     canvas.addEventListener('pointercancel', up);
     canvas.addEventListener('wheel', wheel, { passive: false });
+    const zoomEvent = (e: Event) => {
+      const dir = (e as CustomEvent<number>).detail || 0;
+      camera.position.z = THREE.MathUtils.clamp(camera.position.z + dir * 0.65, 2.6, 11);
+    };
+    window.addEventListener('cc-zoom', zoomEvent);
+
 
     let raf = 0;
+    let last = performance.now();
     const tick = () => {
       raf = requestAnimationFrame(tick);
-      const { scene, character } = rt;
-      if (!scene || !character) return;
-      if (spinRef.current) character.rotation.y += 0.0075;
+      const now = performance.now();
+      const delta = Math.min(0.06, (now - last) / 1000);
+      last = now;
+      const { scene, vrm, root } = rt;
+      if (!scene || !vrm || !root) return;
+      if (spinRef.current) root.rotation.y += 0.0075;
       else if (Math.abs(rt.velocity) > 0.00012) {
-        character.rotation.y += rt.velocity;
+        root.rotation.y += rt.velocity;
         rt.velocity *= 0.93;
       }
       if (rt.targetY !== undefined) {
-        character.rotation.y += (rt.targetY - character.rotation.y) * 0.16;
-        if (Math.abs(rt.targetY - character.rotation.y) < 0.005) rt.targetY = undefined;
+        root.rotation.y += (rt.targetY - root.rotation.y) * 0.16;
+        if (Math.abs(rt.targetY - root.rotation.y) < 0.005) rt.targetY = undefined;
       }
       scene.animated.forEach((o, i) => {
         o.rotation.z += 0.0015 + (i % 3) * 0.0006;
         if (o.type === 'Group') o.rotation.y += 0.004;
       });
+      vrm.update(delta);
       renderer.render(scene.scene, camera);
     };
     tick();
@@ -151,28 +165,39 @@ export function Avatar3D({ look, className, canvasRef, spinning = false, angle, 
       canvas.removeEventListener('pointerup', up);
       canvas.removeEventListener('pointercancel', up);
       canvas.removeEventListener('wheel', wheel);
-      if (rt.character) disposeCharacter(rt.character);
+      window.removeEventListener('cc-zoom', zoomEvent);
       rt.scene?.dispose();
       renderer.dispose();
       runtime.current = null;
     };
   }, [interactive]);
 
-  /* пересборка персонажа и фона при смене образа */
+  /* однократная загрузка настоящего VRM-ассета */
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    loadVRM().then((vrm) => {
+      const rt = runtime.current;
+      if (cancelled || !rt) return;
+      rt.vrm = vrm;
+      const root = new THREE.Group();
+      root.add(vrm.scene);               // VRM0 уже повёрнут на π вокруг Y — не трогаем его
+      rt.root = root;
+      setModelReady((v) => v + 1);
+    }).catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [ready]);
+
+  /* фон, освещение и весь образ applied к модели */
   useEffect(() => {
     const rt = runtime.current;
-    if (!rt) return;
-    if (rt.character) { rt.scene?.scene.remove(rt.character); disposeCharacter(rt.character); }
+    if (!rt?.vrm || !rt.root || !modelReady) return;
+    const built = createScene(look, { sparkles: true });
+    built.scene.add(rt.root!);
     rt.scene?.dispose();
-    const built = createScene(look);
-    const character = buildCharacter(look);
-    built.scene.add(character);
     rt.scene = built;
-    rt.character = character;
-    return () => {
-      // очистка происходит при следующем изменении или размонтировании
-    };
-  }, [look, ready]);
+    applyLook(rt.vrm, look);
+  }, [look, modelReady]);
 
   /* предустановленные ракурсы */
   useEffect(() => {
@@ -184,7 +209,7 @@ export function Avatar3D({ look, className, canvasRef, spinning = false, angle, 
   return (
     <>
       <canvas ref={assignCanvas} className={className} style={{ display: 'block', width: '100%', height: '100%', touchAction: 'none' }} />
-      {failed && <div className="gl-error">3D не запустился 😢<br />нужен браузер с WebGL</div>}
+      {failed && <div className="gl-error">Модель не загрузилась 😢<br />нужен WebGL</div>}
     </>
   );
 }

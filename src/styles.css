@@ -1184,3 +1184,16 @@ body { background: #050507; }
   .category-strip { flex-basis: 42px; }
   .strip-card { height: 40px; }
 }
+
+/* зум для осмотра модели */
+.zoom-pair { display: flex; gap: 5px; margin-top: 2px; }
+.zoom-pair button {
+  width: 26px; height: 26px;
+  display: grid; place-items: center;
+  border: 1px solid rgba(255,255,255,.35); border-radius: 50%;
+  background: rgba(24,21,30,.78);
+  color: #fff;
+  font-size: 15px; font-weight: 700; line-height: 1;
+  backdrop-filter: blur(6px);
+}
+.zoom-pair button:active { background: rgba(255,211,77,.35); }
