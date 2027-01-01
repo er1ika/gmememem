@@ -25,3 +25,21 @@ npm run preview  # просмотр сборки
 ## Технически
 
 React 19 + TypeScript + Vite. Персонаж — полностью векторный SVG (`src/components/Avatar.tsx`, viewBox 360×620), собранный из слоёв и трансформируемый по фигуре/росту: фон, задние волосы, ноги, чулки, тело, руки, бра, трусики, низ, верх, платье, обувь, голова, чёлка, аксессуары. Иконки предметов гардероба рисуются компонентом `src/components/Thumb.tsx`. Каталог предметов, палитры, узоры и пресеты лежат в `src/data/catalog.ts`; вся логика состояния — в `src/App.tsx`.
+
+## APK для Android
+
+Игра упакована в нативное приложение через **Capacitor 7** (`capacitor.config.ts`, каталог `android/`): веб-сборка `dist/` копируется в APK и открывается в WebView, поэтому **интернет не нужен**, а образы сохраняются на телефоне. Приложение портретное, со своей иконкой и пастельной темой.
+
+**Готовый APK** собирается автоматически в GitHub Actions ([`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)) при пуше в `main`/ветки `arena/**` или кнопкой «Run workflow».
+
+Скачать с телефона: **https://github.com/er1ika/gmememem/releases/download/apk-latest/custom-cast.apk** (или открой [страницу релиза](https://github.com/er1ika/gmememem/releases/tag/apk-latest) и нажми на `custom-cast.apk`). Копия лежит в репозитории: `downloads/custom-cast.apk`, а в Actions он доступен как артефакт `custom-cast-apk`. Подпись отладочная, minimum Android 6 (SDK 23).
+
+Чтобы собрать локально (нужны Android SDK 35 и JDK 21):
+
+```bash
+npm ci
+npm run android:build     # веб-сборка + cap sync + gradlew assembleDebug
+# результат: android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Установка на телефон: скачай APK, открой его, разреши «Установку из неизвестных источников» (это отладочная подпись, не Play Store), затем «Готово». Исходник иконки — `assets/app-icon-source.png`, ресурсы для всех плотностей лежат в `android/app/src/main/res/mipmap-*`.
