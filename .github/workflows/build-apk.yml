@@ -8,7 +8,7 @@ on:
       - main
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -39,8 +39,12 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Имя файла
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk custom-cast.apk
+      - name: Подготовить APK
+        run: |
+          mkdir -p downloads
+          cp android/app/build/outputs/apk/debug/app-debug.apk downloads/custom-cast.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk custom-cast.apk
+          ls -lh downloads/custom-cast.apk
 
       - name: Артефакт с APK
         uses: actions/upload-artifact@v4
@@ -49,3 +53,30 @@ jobs:
           path: custom-cast.apk
           if-no-files-found: error
           retention-days: 90
+
+      - name: Релиз с готовым APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=apk-latest
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" downloads/custom-cast.apk --clobber
+          else
+            gh release create "$TAG" downloads/custom-cast.apk \
+              --title "Кастом Каст ✨ — APK" \
+              --notes "Устанавливаемый APK для Android. Веб-игра внутри WebView, работает без интернета. Скачай файл, разреши установку из неизвестных источников и открой приложение."
+          fi
+
+      - name: Сохранить APK в ветке
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f downloads/custom-cast.apk
+          if git diff --cached --quiet; then
+            echo "APK не изменился"
+          else
+            git commit -m "APK: автоматическая сборка ${GITHUB_RUN_NUMBER}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
