@@ -30,8 +30,9 @@ React 19 + TypeScript + Vite. Персонаж — полностью векто
 
 Игра упакована в нативное приложение через **Capacitor 7** (`capacitor.config.ts`, каталог `android/`): веб-сборка `dist/` копируется в APK и открывается в WebView, поэтому **интернет не нужен**, а образы сохраняются на телефоне. Приложение портретное, со своей иконкой и пастельной темой.
 
-**Готовый APK** собирается автоматически в GitHub Actions ([`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)) при пуше в `main`/ветки `arena/**` или кнопкой «Run workflow»:
-`Actions → Собрать APK → последний запуск → Artifacts → custom-cast-apk`. Также APK прикладывается к релизу репозитория.
+**Готовый APK** собирается автоматически в GitHub Actions ([`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)) при пуше в `main`/ветки `arena/**` или кнопкой «Run workflow».
+
+Скачать с телефона: **https://github.com/er1ika/gmememem/releases/download/apk-latest/custom-cast.apk** (или открой [страницу релиза](https://github.com/er1ika/gmememem/releases/tag/apk-latest) и нажми на `custom-cast.apk`). Копия лежит в репозитории: `downloads/custom-cast.apk`, а в Actions он доступен как артефакт `custom-cast-apk`. Подпись отладочная, minimum Android 6 (SDK 23).
 
 Чтобы собрать локально (нужны Android SDK 35 и JDK 21):
 
